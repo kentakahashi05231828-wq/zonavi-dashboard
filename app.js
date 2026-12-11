@@ -2353,7 +2353,8 @@ function wireControls() {
   });
   $(".bar-scroll")?.addEventListener("scroll", markScrollable);
   markScrollable();
-  $("#refresh").addEventListener("click", refresh);
+  // ↻ は「画面の更新」でもあるので、公開版が新しくなっていればそれも拾う
+  $("#refresh").addEventListener("click", () => { checkForUpdate(); refresh(); });
   $("#theme-toggle").addEventListener("click", toggleTheme);
   $("#export").addEventListener("click", exportCSV);
   $("#feature-search").addEventListener("input", renderFeatures);
@@ -2676,4 +2677,61 @@ addEventListener("resize", () => {
   }, 180);
 });
 
+// ─────────────────────────────────────────────────────────────
+// 公開版の更新を拾う
+// GitHub Pages は各ファイルを最大 10 分キャッシュさせる（max-age=600）。
+// ホーム画面から開いたとき（PWA）は再読み込みの操作がないため、
+// 開いたとき・アプリに戻ったとき・↻ を押したときに公開側と突き合わせ、
+// 違っていれば手元のキャッシュを新しくしてから読み込み直す。
+// 版数を手で上げる運用にはせず、読み込んだファイルの中身そのものを比べる。
+// ファイルを増やしたら SELF_FILES にも足すこと
+// ─────────────────────────────────────────────────────────────
+const SELF_FILES = ["./styles.css", "./app.js", "./catalog.js", "./config.js", "./firebase-config.js"];
+const RELOADED_AT = "zonavi.dash.reloadedAt";
+let loadedPrint = null;
+let checkingUpdate = false;
+
+/** 中身が同じかどうかだけ分かればよいので、長さと FNV-1a で足りる */
+function digest(text) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) { h ^= text.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return `${text.length}:${(h >>> 0).toString(36)}`;
+}
+
+/** force-cache = いま画面に出ている版、no-cache = 公開側の版（キャッシュもそれで上書きされる） */
+async function fingerprint(cache) {
+  const urls = [location.href.split("#")[0], ...SELF_FILES.map(f => new URL(f, location.href).href)];
+  const parts = await Promise.all(urls.map(async u => {
+    const r = await fetch(u, { cache });
+    if (!r.ok) throw new Error(`${r.status} ${u}`);
+    return digest(await r.text());
+  }));
+  return parts.join("|");
+}
+
+async function checkForUpdate() {
+  if (checkingUpdate || !navigator.onLine) return;
+  checkingUpdate = true;
+  try {
+    loadedPrint ??= await fingerprint("force-cache");
+    const latest = await fingerprint("no-cache");
+    if (latest === loadedPrint) return;
+    // 配信の切り替わり途中で新旧が交互に返っても、読み込み直しを繰り返さない
+    const last = Number(sessionStorage.getItem(RELOADED_AT)) || 0;
+    if (Date.now() - last < 60_000) return;
+    sessionStorage.setItem(RELOADED_AT, String(Date.now()));
+    location.reload();
+  } catch {
+    // オフラインや一時的な失敗。次に開いたときにまた確かめる
+  } finally {
+    checkingUpdate = false;
+  }
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") checkForUpdate();
+});
+window.addEventListener("pageshow", e => { if (e.persisted) checkForUpdate(); });
+
 main();
+checkForUpdate();

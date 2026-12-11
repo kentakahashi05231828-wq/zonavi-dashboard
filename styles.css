@@ -78,6 +78,8 @@
   --max-width: 1200px;
   --header-h: 60px;
   --bar-h: 59px;   /* 絞り込みバーの実測高さ。サイドメニューの上端をここに合わせる */
+  /* 状態バーの高さ。ホーム画面から開いたときだけ値が入る（末尾の PWA 節） */
+  --safe-top: 0px;
 }
 
 /* ダークは DESIGN_RULES に定義がないため、ネイビーの性格を保ったまま起こした段 */
@@ -166,6 +168,9 @@
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
 body {
+  /* viewport-fit=cover なので、横向きのときはノッチの側を空ける */
+  padding-left: env(safe-area-inset-left, 0px);
+  padding-right: env(safe-area-inset-right, 0px);
   background: var(--plane);
   color: var(--ink);
   font-family: var(--font-jp);
@@ -184,7 +189,7 @@ code {
 
 /* ── ヘッダー ── */
 .topbar {
-  position: sticky; top: 0; z-index: 40;
+  position: sticky; top: var(--safe-top); z-index: 40;
   height: var(--header-h);
   display: flex; align-items: center; gap: var(--s-md);
   padding: 0 var(--s-xl);
@@ -208,7 +213,7 @@ code {
 
 /* ── 絞り込みバー（グラフの上に1行でまとめる） ── */
 .filterbar {
-  position: sticky; top: var(--header-h); z-index: 30;
+  position: sticky; top: calc(var(--safe-top) + var(--header-h)); z-index: 30;
   padding: 9px var(--s-xl);
   background: color-mix(in srgb, var(--plane) 88%, transparent);
   backdrop-filter: saturate(180%) blur(14px);
@@ -292,9 +297,9 @@ main { padding: var(--s-xl) var(--s-xl) 72px; min-width: 0; }
    sticky を中の要素に付けると親の overflow:hidden に閉じ込められて
    ページと一緒に流れてしまうので、sticky はこの要素自身に付ける */
 .sidenav {
-  position: sticky; top: calc(var(--header-h) + var(--bar-h));
+  position: sticky; top: calc(var(--safe-top) + var(--header-h) + var(--bar-h));
   align-self: start;
-  height: calc(100dvh - var(--header-h) - var(--bar-h));
+  height: calc(100dvh - var(--safe-top) - var(--header-h) - var(--bar-h));
   overflow: hidden;              /* 折りたたみ中に中身がはみ出さないように */
 }
 .sidenav-head { display: none; }
@@ -352,20 +357,22 @@ main { padding: var(--s-xl) var(--s-xl) 72px; min-width: 0; }
 @media (max-width: 900px) {
   .layout, .layout.nav-open { grid-template-columns: minmax(0, 1fr); }
   .sidenav {
-    position: fixed; z-index: 60; left: 0; top: 0; width: 270px; height: 100dvh;
+    position: fixed; z-index: 60; left: 0; top: var(--safe-top);
+    width: calc(270px + env(safe-area-inset-left, 0px)); height: calc(100dvh - var(--safe-top));
+    padding-left: env(safe-area-inset-left, 0px);
     align-self: auto;
     background: var(--surface); border-right: 1px solid var(--border);
-    transform: translateX(-100%); transition: transform .22s ease;
-    box-shadow: 0 0 40px rgba(0, 0, 0, .18);
+    transform: translateX(-100%); transition: transform .22s ease, box-shadow .22s ease;
   }
-  .layout.nav-open .sidenav { transform: none; }
+  /* 影は開いているときだけ。閉じていても付けると、画面の左端に影がにじみ出る */
+  .layout.nav-open .sidenav { transform: none; box-shadow: 0 0 40px rgba(0, 0, 0, .18); }
   .sidenav-head {
     display: flex; align-items: center; justify-content: space-between;
     padding: 12px 12px 12px 18px; border-bottom: 1px solid var(--border);
     font-size: 12px; font-weight: 700; color: var(--ink-2); letter-spacing: .04em;
   }
   .sidenav-inner {
-    position: static; max-height: calc(100dvh - 54px); overflow-y: auto;
+    position: static; max-height: calc(100dvh - var(--safe-top) - 54px); overflow-y: auto;
     padding: 14px 14px 28px;
   }
   /* 指で押す前提なので、文字と当たり判定をさらに一段大きく */
@@ -587,7 +594,7 @@ tbody tr:hover { background: var(--surface-2); }
 #tip .r .v { font-family: var(--font-en); font-variant-numeric: tabular-nums; }
 
 /* ── ゲート ── */
-.gate { min-height: 100dvh; display: grid; place-items: center; padding: var(--s-xl); }
+.gate { min-height: calc(100dvh - var(--safe-top)); display: grid; place-items: center; padding: var(--s-xl); }
 .gate .box { max-width: 560px; text-align: center; }
 .gate .logo {
   font-family: var(--font-en); font-size: 36px; font-weight: 600;
@@ -826,8 +833,9 @@ main > footer p { margin: 0; }
    main を縦の flex にして「残り全部」を盤面に渡す */
 body.has-bento { overflow: hidden; }
 body.has-bento main {
-  height: calc(100dvh - var(--header-h) - var(--bar-h));
+  height: calc(100dvh - var(--safe-top) - var(--header-h) - var(--bar-h));
   padding: var(--s-md) var(--s-lg);
+  padding-bottom: calc(var(--s-md) + env(safe-area-inset-bottom, 0px));
   display: flex; flex-direction: column; gap: var(--s-md);
 }
 /* 盤面は画面幅をぎりぎりまで使う。1200px で止めると、
@@ -841,8 +849,9 @@ body.has-bento main > .demo-banner { flex: none; margin-bottom: 0; }
    右から重ねる。閉じている間は幅が 0 でグラフが測れないので、
    開いた時点で中のセクションを描き直す（app.js の openDrawer）*/
 .drawer {
-  position: fixed; inset: 0 0 0 auto;
+  position: fixed; inset: var(--safe-top) 0 0 auto;
   width: min(1120px, 94vw);
+  padding-right: env(safe-area-inset-right, 0px);
   background: var(--plane);
   border-left: 1px solid var(--border);
   z-index: 40;
@@ -862,7 +871,10 @@ body.has-bento main > .demo-banner { flex: none; margin-bottom: 0; }
 .drawer-head .ic { width: 20px; height: 20px; color: var(--g-summary-t); }
 .drawer-head .hint { font-size: 12px; color: var(--ink-muted); min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.drawer-body { flex: 1; overflow: auto; padding: var(--s-xl); }
+.drawer-body {
+  flex: 1; overflow: auto; padding: var(--s-xl);
+  padding-bottom: calc(var(--s-xl) + env(safe-area-inset-bottom, 0px));
+}
 .drawer-body > footer { margin-top: var(--s-xl); }
 .drawer-backdrop { position: fixed; inset: 0; background: rgba(20, 26, 33, .38); z-index: 39; }
 
@@ -879,5 +891,29 @@ body.has-bento main > .demo-banner { flex: none; margin-bottom: 0; }
   .bento > .section > summary .hint { display: block; }
   .bento .sec-body { overflow: visible; padding: 18px; }
   .bento > .section::after { display: none; }
-  .drawer { width: 100vw; }
+  .drawer { width: 100vw; padding-left: env(safe-area-inset-left, 0px); }
+}
+
+/* ── ホーム画面から開いたとき（PWA） ───────────────────
+   iOS のホーム画面アプリでは状態バー（時刻や電池の帯）の裏までページが描かれ、
+   そこを流れる内容に OS がぼかしをかける。ヘッダーと絞り込みバーの
+   すりガラスも重なって、上端がにじんで見えていた。PWA のときだけ
+   ・状態バーの高さぶんを不透明な帯で塞ぎ、ページはその下から始める
+   ・ヘッダーと絞り込みバーはすりガラスをやめ、地の色で塗る
+   帯はヘッダーと同じ地の色なので、状態バーからヘッダーまで継ぎ目なく続く。
+   ブラウザで開いたときは --safe-top が 0 のままなので何も変わらない */
+@media (display-mode: standalone) {
+  :root { --safe-top: env(safe-area-inset-top, 0px); }
+  body { padding-top: var(--safe-top); }
+  body::before {
+    content: ""; position: fixed; z-index: 100;
+    top: 0; left: 0; right: 0; height: var(--safe-top);
+    background: var(--plane);
+    pointer-events: none;
+  }
+  .topbar, .filterbar {
+    background: var(--plane);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
