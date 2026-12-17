@@ -3,7 +3,6 @@ import {
   TABS, APP_GROUP, EVENTS, BREAKDOWNS, DOW_LABELS, lookupEvent, tabOf,
   FEATURES, lookupFeature, WIDGETS, lookupWidget,
   APPBAR_MODES, APPBAR_SLOTS, lookupSlot, APPBAR_COUNT_LABELS,
-  SURVEY_FIELDS, SURVEY_FEATURE_MAP,
   WIDGET_FAMILY_LABELS, WIDGET_FAMILY_ORDER, WIDGET_COUNT_LABELS,
 } from "./catalog.js";
 import { STUDENT_COUNT, calendarEntries } from "./config.js";
@@ -119,7 +118,7 @@ function lastMonthKeys(n) {
 // ─────────────────────────────────────────────────────────────
 const state = {
   rangeDays: 30,
-  source: localStorage.getItem("zonavi.dash.source") || "analytics",  // analytics | analyticsDebug
+  source: "analytics",      // 公開しているのは本番の集計だけ（analyticsDebug は管理者しか読めない）
   scope: "range",           // range | total  （機能ランキングの集計範囲）
   reportWindow: localStorage.getItem("zonavi.dash.reportWindow") || "week",  // week | month
   report: null,
@@ -128,8 +127,6 @@ const state = {
   weekly: {},               // { "2026-W37": { activeUsers, newUsers } } 実人数
   monthly: {},              // { "2026-09":   { activeUsers, newUsers } } 実人数
   totals: {},
-  feedback: [],             // アプリ内「ご意見・ご要望」の回答
-  feedbackError: null,
   db: null,
 };
 
@@ -214,18 +211,6 @@ async function loadData() {
     get(ref(state.db, `${state.source}/weekly`)),
     get(ref(state.db, `${state.source}/monthly`)),
   ]);
-  // アンケートは本番/開発で分かれない単一ノード。
-  // 権限がなくても他のセクションは表示できるように、ここだけ失敗を吸収する
-  state.feedbackError = null;
-  try {
-    const fbSnap = await get(ref(state.db, "feedback"));
-    state.feedback = normalizeFeedback(fbSnap.val());
-  } catch (e) {
-    state.feedback = [];
-    state.feedbackError = e?.message ?? String(e);
-    console.warn("アンケートを読み込めませんでした:", state.feedbackError);
-  }
-
   state.daily   = dailySnap.val() || {};
   state.totals  = totalSnap.val() || {};
   state.weekly  = weekSnap.val() || {};
@@ -931,162 +916,6 @@ function renderWidgets() {
 }
 
 // ─────────────────────────────────────────────────────────────
-// アンケート（アプリ内「ご意見・ご要望」）
-//
-// 行動ログでは分からない「なぜ使うか」「どこで知ったか」「学年」が取れる唯一の場所。
-// 自己申告なので実測とはずれる。そのズレ自体が読みどころ。
-// ─────────────────────────────────────────────────────────────
-
-/** RTDB の生データを配列に均す。旧形式の mainFeature（単数）も拾う */
-function normalizeFeedback(raw) {
-  return Object.entries(raw || {}).map(([id, v]) => {
-    const multi = k => {
-      const x = v?.[k];
-      return Array.isArray(x) ? x : (x == null || x === "" ? [] : [x]);
-    };
-    return {
-      id,
-      at: Number(v?.timestamp) || 0,
-      grade: v?.grade ?? "",
-      discovery: v?.discovery ?? "",
-      mainFeatures: [...multi("mainFeatures"), ...multi("mainFeature")],
-      usageScenes: multi("usageScenes"),
-      improvements: String(v?.improvements ?? "").trim(),
-      featureRequests: String(v?.featureRequests ?? "").trim(),
-    };
-  }).sort((a, b) => b.at - a.at);
-}
-
-const surveyDay = ms => (ms ? dayKey(new Date(ms)) : "—");
-
-function renderSurvey() {
-  const host = $("#survey"); host.innerHTML = "";
-  const rows = state.feedback;
-  if (state.feedbackError) {
-    host.append(el("div", { class: "empty" },
-      "アンケートを読み込めませんでした（このアカウントに閲覧権限がありません）"));
-    return;
-  }
-  if (!rows.length) {
-    host.append(el("div", { class: "empty" }, "まだ回答がありません"));
-    return;
-  }
-
-  const installs = Number(state.totals?.summary?.installs) || 0;
-  const latest = rows[0]?.at, oldest = rows.at(-1)?.at;
-  const withText = rows.filter(r => r.improvements || r.featureRequests).length;
-
-  const tile = (label, value, sub, note) => el("div", { class: "card kpi-tile" },
-    el("div", { class: "label", title: note ?? "" }, label),
-    el("div", { class: "value num" }, value),
-    el("div", { class: "delta flat" }, el("span", { class: "jp" }, sub)));
-
-  host.append(el("div", { class: "grid kpi" },
-    tile("回答数", fmt(rows.length), `${surveyDay(oldest)} 〜 ${surveyDay(latest)}`,
-         "アプリ内のご意見・ご要望フォームに届いた回答の総数"),
-    tile("回答率", installs > 0 ? pct(rows.length, installs) : "—",
-         installs > 0 ? `累計 ${fmt(installs)} 台に対して` : "合計インストール数が未取得",
-         "回答数 ÷ 初回起動した端末の累計"),
-    tile("自由記述あり", fmt(withText), `全体の ${pct(withText, rows.length)}`,
-         "改善点または要望が書かれていた回答の数"),
-  ));
-
-  // 選択式の集計
-  const counts = (field, multi) => {
-    const c = new Map();
-    for (const r of rows) {
-      const vals = multi ? r[field] : (r[field] ? [r[field]] : []);
-      for (const v of vals) c.set(v, (c.get(v) || 0) + 1);
-    }
-    return c;
-  };
-  const sortByOrder = (list, order) => list.sort((a, b) => {
-    const ia = order.indexOf(a.k), ib = order.indexOf(b.k);
-    if (ia !== -1 && ib !== -1) return ia - ib;
-    if (ia !== -1) return -1;
-    if (ib !== -1) return 1;
-    return b.n - a.n;
-  });
-
-  const measured = sumGroup(rangeDaysList(), "featureUsers");
-  const active = sumSummary(rangeDaysList(), "activeUsers");
-  const hasMeasured = Object.keys(measured).length > 0 && active > 0;
-
-  const fieldCard = (key, def) => {
-    const c = counts(key, def.multi);
-    const list = sortByOrder([...c].map(([k, n]) => ({ k, n })), def.order);
-    const card = el("div", { class: "card" },
-      el("h3", {}, def.label),
-      el("p", { class: "hint", style: "margin:0 0 12px" },
-        def.multi ? `複数選択。回答 ${fmt(rows.length)} 件に対する割合。` : `回答 ${fmt(rows.length)} 件の内訳。`));
-    if (!list.length) { card.append(el("div", { class: "empty" }, "回答なし")); return card; }
-    const max = Math.max(...list.map(r => r.n));
-    const rank = el("div", { class: "rank" });
-    for (const r of list) {
-      const tone = key === "grade" ? tabColor("schedule")
-                 : key === "discovery" ? tabColor("links") : tabColor("home");
-      const row = el("div", { class: "rank-row", style: "grid-template-columns:minmax(110px,1fr) 1fr auto" },
-        el("div", { class: "name" }, el("span", { class: "txt" }, r.k)),
-        el("div", { class: "track" },
-          el("div", { class: "fill", style: `width:${(r.n / max) * 100}%;background:${tone}` })),
-        el("div", { class: "val num" }, fmt(r.n), el("span", { class: "share" }, pct(r.n, rows.length))));
-      rank.append(row);
-    }
-    card.append(rank);
-
-    // 自己申告と実測の突き合わせ。ここのズレが一番の読みどころ
-    if (key === "mainFeatures" && hasMeasured) {
-      card.append(el("p", { class: "hint", style: "margin:14px 0 8px" },
-        "アンケートの自己申告と、実測の利用者数（アクティブ端末に対する割合）の比較。"));
-      const cmp = el("div", { class: "rank" });
-      for (const r of list) {
-        const fk = SURVEY_FEATURE_MAP[r.k];
-        if (!fk) continue;
-        const said = r.n / rows.length;
-        const did = (Number(measured[fk]) || 0) / active;
-        cmp.append(el("div", { class: "rank-row", style: "grid-template-columns:minmax(110px,1fr) 1fr auto" },
-          el("div", { class: "name" }, el("span", { class: "txt" }, r.k)),
-          el("div", { class: "track", style: "height:22px" },
-            el("div", { class: "fill", style: `width:${Math.min(100, said * 100)}%;background:${tabColor("home")};height:10px` }),
-            el("div", { class: "fill", style: `width:${Math.min(100, did * 100)}%;background:${tabColor("schedule")};height:10px;margin-top:2px` })),
-          el("div", { class: "val num" }, `${(said * 100).toFixed(0)}%`,
-            el("span", { class: "share" }, `実測 ${(did * 100).toFixed(0)}%`))));
-      }
-      card.append(cmp);
-      card.append(el("div", { class: "legend", style: "margin-top:10px" },
-        el("span", { class: "item" }, el("span", { class: "swatch", style: `background:${tabColor("home")}` }), "アンケートの自己申告"),
-        el("span", { class: "item" }, el("span", { class: "swatch", style: `background:${tabColor("schedule")}` }), "実測の利用者数")));
-    } else if (key === "mainFeatures") {
-      card.append(el("p", { class: "hint", style: "margin:14px 0 0" },
-        "アプリのアップデート後は、ここに実測の利用者数を並べて「言っていること」と「やっていること」のズレを確認できます。"));
-    }
-    return card;
-  };
-
-  host.append(el("div", { class: "grid two", style: "margin-top:14px" },
-    ...Object.entries(SURVEY_FIELDS).map(([k, def]) => fieldCard(k, def))));
-
-  // 自由記述
-  const texts = rows.filter(r => r.improvements || r.featureRequests);
-  host.append(el("h3", { class: "report-h" }, `自由記述（${fmt(texts.length)} 件）`));
-  if (!texts.length) {
-    host.append(el("div", { class: "empty" }, "自由記述の回答はまだありません"));
-  } else {
-    const list = el("div", { class: "voices" });
-    for (const r of texts) {
-      const item = el("div", { class: "voice" },
-        el("div", { class: "meta" },
-          el("span", { class: "num" }, surveyDay(r.at)),
-          r.grade ? el("span", { class: "tag" }, r.grade) : null));
-      if (r.improvements) item.append(el("p", {}, el("span", { class: "kind" }, "改善点"), r.improvements));
-      if (r.featureRequests) item.append(el("p", {}, el("span", { class: "kind" }, "要望"), r.featureRequests));
-      list.append(item);
-    }
-    host.append(list);
-  }
-}
-
-// ─────────────────────────────────────────────────────────────
 // アプリバーの表示設定
 //
 // ホーム上部のバーに何を出すか。既定は「切り替え・4項目すべて」で、
@@ -1691,49 +1520,6 @@ function buildReport(win) {
     }
   }
 
-  // アンケート。行動ログでは分からない「なぜ」「どこで知ったか」が入っている
-  const fb = state.feedback ?? [];
-  if (fb.length >= 5) {
-    const tally = (field, multi) => {
-      const c = new Map();
-      for (const r of fb) for (const v of (multi ? r[field] : [r[field]]).filter(Boolean)) c.set(v, (c.get(v) || 0) + 1);
-      return [...c].sort((a, b) => b[1] - a[1]);
-    };
-    const disco = tally("discovery", false);
-    if (disco.length) {
-      add("info", `アンケートでは「${disco[0][0]}」で知った人が最多です（${pct(disco[0][1], fb.length)}）`,
-          `回答 ${fmt(fb.length)} 件の内訳。どこで広がったかは行動ログに残らないので、ここでしか分かりません。`,
-          "一番効いている経路に絞って告知する。学内専用アプリは口コミの効きが大きい");
-    }
-    const grade = tally("grade", false);
-    if (grade.length) {
-      add("info", `回答者の学年で最多は「${grade[0][0]}」（${pct(grade[0][1], fb.length)}）`,
-          "学年は行動ログでは取っていないので、アンケートが唯一の手がかりです。"
-          + "卒業と入学で利用者が入れ替わる時期の見通しに使えます。");
-    }
-    const said = tally("mainFeatures", true);
-    const measuredF = sumGroup(cur.days, "featureUsers");
-    if (said.length && Object.keys(measuredF).length && cur.activeUsers > 0) {
-      const gaps = said.map(([k, n]) => {
-        const fk = SURVEY_FEATURE_MAP[k];
-        if (!fk) return null;
-        return { k, said: n / fb.length, did: (Number(measuredF[fk]) || 0) / cur.activeUsers };
-      }).filter(Boolean).sort((a, b) => (b.said - b.did) - (a.said - a.did));
-      const g = gaps[0];
-      if (g && g.said - g.did > 0.2) {
-        add("warn", `「${g.k}」は申告 ${pctText(g.said)} に対して実測 ${pctText(g.did)} です`,
-            "アンケートでは主な用途として挙げられているのに、実際にはそこまで使われていません。"
-            + "思い出して答えた印象と、日々の行動がずれています。",
-            "「あると安心だが普段は使わない」ものなのか、使いたいのに使いにくいのかを確かめる");
-      }
-    }
-    const texts = fb.filter(r => r.improvements || r.featureRequests).length;
-    if (texts > 0) {
-      add("info", `自由記述が ${fmt(texts)} 件届いています`,
-          "次に何を作るかの手がかりは、たいていここにあります。アンケートのセクションで全文を読めます。");
-    }
-  }
-
   // 機能の利用率（人数ベース）
   if (sumOf(cur.featureUsers) > 0 && cur.activeUsers > 0) {
     const rows = FEATURES.map(f => ({ ...f, n: Number(cur.featureUsers[f.key]) || 0 }));
@@ -1923,7 +1709,7 @@ function reportAsText() {
 function render() {
   renderKPIs(); renderUsers(); renderTrend(); renderTabs(); renderFeatures(); renderFeatureUsers();
   renderWidgets(); renderAppBar(); renderHours(); renderWeekdays(); renderBreakdowns();
-  renderSurvey(); renderTable();
+  renderTable();
   renderReport();   // まとめなので最後に置く
   const t = state.updatedAt;
   $("#updated").textContent = t
@@ -2070,25 +1856,13 @@ async function refresh() {
   }
 }
 
-/** 読み込みに失敗した理由と、その場でできる直し方を出す */
+/** 読み込みに失敗したことと、その理由を出す */
 function showLoadError(e) {
-  const denied = /permission|PERMISSION_DENIED/i.test(e?.message ?? String(e));
   const box = $("#load-error");
   box.hidden = false;
   box.replaceChildren(
-    el("strong", {}, denied ? "このアカウントには閲覧権限がありません" : "データを読み込めませんでした"),
-    el("p", { style: "margin:8px 0 0" }, denied
-      ? "Realtime Database のルールで許可されたアカウントだけが閲覧できます。次のどちらかで解決できます。"
-      : (e?.message ?? String(e))),
-    denied ? el("ol", { style: "margin:8px 0 0;padding-left:20px" },
-      el("li", {}, "いま許可されているメールアドレスでログインし直す"),
-      el("li", {}, "または Firebase コンソール → Realtime Database で ",
-        el("code", {}, `analyticsViewers/${state.uid} = true`),
-        " を追加する（下の UID をコピーして使えます）")) : null,
-    denied ? el("div", { style: "margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap" },
-      el("code", { style: "user-select:all" }, state.uid ?? "—"),
-      el("button", { class: "btn", onclick: () => navigator.clipboard?.writeText(state.uid ?? "") }, "UID をコピー")) : null,
-  );
+    el("strong", {}, "データを読み込めませんでした"),
+    el("p", { style: "margin:8px 0 0" }, e?.message ?? String(e)));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -2101,7 +1875,6 @@ const SECTION_GROUPS = [
   { key: "overview", label: "概況",       icon: "summarize" },
   { key: "usage",    label: "使われ方",   icon: "touch_app" },
   { key: "config",   label: "設定と環境", icon: "smartphone" },
-  { key: "voice",    label: "利用者の声", icon: "forum" },
   { key: "summary",  label: "まとめ",     icon: "auto_awesome" },
 ];
 const NAV_GROUP_KEY = "zonavi.dash.group";
@@ -2112,7 +1885,7 @@ function rerenderSection(sec) {
   const fn = {
     renderKPIs, renderUsers, renderTrend, renderTabs, renderFeatures,
     renderFeatureUsers, renderWidgets, renderAppBar, renderHours, renderWeekdays,
-    renderBreakdowns, renderSurvey, renderTable, renderReport,
+    renderBreakdowns, renderTable, renderReport,
   }[sec.dataset.render];
   fn?.();
 }
@@ -2205,7 +1978,8 @@ function initNav() {
     saved = localStorage.getItem(NAV_GROUP_KEY);
     savedOpen = localStorage.getItem(NAV_OPEN_KEY);
   } catch { /* 既定に戻す */ }
-  applyGroup(saved ?? "*");
+  // 以前選んでいた分類がなくなっていたら（アンケートを外した「利用者の声」など）すべて表示に戻す
+  applyGroup(SECTION_GROUPS.some(g => g.key === saved) ? saved : "*");
   setNavOpen(savedOpen === "1");   // 盤面の幅を優先して既定は閉じる
 }
 
@@ -2328,12 +2102,6 @@ function wireControls() {
     $$("#scope-seg button").forEach(x => x.setAttribute("aria-pressed", x === b));
     renderFeatures();
   }));
-  $$("#source-seg button").forEach(b => b.addEventListener("click", () => {
-    state.source = b.dataset.source;
-    localStorage.setItem("zonavi.dash.source", state.source);
-    $$("#source-seg button").forEach(x => x.setAttribute("aria-pressed", x === b));
-    refresh();
-  }));
   $$("#report-seg button").forEach(b => b.addEventListener("click", () => {
     state.reportWindow = b.dataset.window;
     localStorage.setItem("zonavi.dash.reportWindow", state.reportWindow);
@@ -2363,7 +2131,6 @@ function wireControls() {
     ev.currentTarget.textContent = state.showAllEvents ? "上位のみ表示" : "すべて表示";
     renderFeatures();
   });
-  $$("#source-seg button").forEach(x => x.setAttribute("aria-pressed", x.dataset.source === state.source));
 }
 
 function showGate(content) {
@@ -2382,9 +2149,6 @@ async function main() {
     $("#gate").hidden = true;
     $("#app").hidden = false;
     $("#demo-banner").hidden = false;      // 本物の数字と取り違えないように大きく出す
-    $("#who").textContent = "デモ表示";
-    $("#signout").hidden = true;
-    $("#source-seg").hidden = true;
     wireControls();
     await refresh();
     return;
@@ -2407,40 +2171,19 @@ async function main() {
   }
 
   const SDK = "https://www.gstatic.com/firebasejs/10.14.1";
-  const [appMod, authMod, dbMod] = await Promise.all([
+  const [appMod, dbMod] = await Promise.all([
     import(`${SDK}/firebase-app.js`),
-    import(`${SDK}/firebase-auth.js`),
     import(`${SDK}/firebase-database.js`),
   ]);
   state.fb = dbMod;
+  state.db = dbMod.getDatabase(appMod.initializeApp(firebaseConfig));
 
-  const app  = appMod.initializeApp(firebaseConfig);
-  const auth = authMod.getAuth(app);
-  state.db   = dbMod.getDatabase(app);
-
-  authMod.onAuthStateChanged(auth, async user => {
-    if (!user) {
-      showGate([
-        el("p", {}, "利用状況を見るには、管理者アカウントでログインしてください。"),
-        el("p", { class: "hint", style: "margin-top:8px" },
-          "このダッシュボードは、許可された管理者アカウントのみ閲覧できます。Google でログインしても、許可されていないアカウントでは内容を表示できません。閲覧権限が必要な場合は管理者までご連絡ください。"),
-        el("button", { class: "btn primary", style: "margin-top:18px",
-          onclick: async () => {
-            try { await authMod.signInWithPopup(auth, new authMod.GoogleAuthProvider()); }
-            catch (e) { $("#gate-error").textContent = e?.message ?? String(e); }
-          } }, "Google でログイン"),
-        el("div", { id: "gate-error", class: "err" }),
-      ]);
-      return;
-    }
-    $("#gate").hidden = true;
-    $("#app").hidden = false;
-    $("#who").textContent = user.email ?? "";
-    state.uid = user.uid;
-    $("#signout").onclick = () => authMod.signOut(auth);
-    wireControls();
-    await refresh();
-  });
+  // ログインなしで誰でも見られる。中身は匿名の集計だけで、
+  // database.rules.json の analytics ノードを読み取り公開にしてある
+  $("#gate").hidden = true;
+  $("#app").hidden = false;
+  wireControls();
+  await refresh();
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -2526,38 +2269,6 @@ function demoAppBar(users, rnd) {
     appbarCycleCount: { c4: part(cycling, .34), c3: part(cycling, .30),
                         c2: part(cycling, .25), c1: part(cycling, .11) },
   };
-}
-
-/** デモ用のアンケート回答。実データと同じ形にそろえる */
-function demoFeedback(rnd) {
-  const grades = ["1年生", "1年生", "1年生", "2年生", "2年生", "3年生", "4年生", "職員"];
-  const discos = ["友人・知人から", "友人・知人から", "SNS", "SNS", "その他：ポスター"];
-  const feats  = ["バス時刻表", "学食メニュー", "時間割", "リンク集"];
-  const scenes = ["登校時（行き）", "授業の合間", "昼休み", "下校時（帰り）"];
-  const improvements = [
-    "バスの時刻がたまに古いことがある", "時間割の入力をもう少し楽にしてほしい", "",
-    "", "学食のメニューが出ない日がある", "", "", "文字がもう少し大きいと嬉しいです", "",
-  ];
-  const requests = [
-    "教室の場所が分かると助かります", "", "課題の締切を管理したい", "", "",
-    "図書館の開館時間も見たい", "", "", "",
-  ];
-  const now = Date.now();
-  const out = {};
-  for (let i = 0; i < 24; i++) {
-    const pick = arr => arr[Math.floor(rnd() * arr.length)];
-    const many = arr => arr.filter(() => rnd() < 0.45);
-    out[`demo${i}`] = {
-      timestamp: now - Math.round(rnd() * 92) * 86400000,
-      grade: pick(grades),
-      discovery: pick(discos),
-      mainFeatures: (m => m.length ? m : [pick(feats)])(many(feats)),
-      usageScenes: (m => m.length ? m : [pick(scenes)])(many(scenes)),
-      improvements: pick(improvements),
-      featureRequests: pick(requests),
-    };
-  }
-  return out;
 }
 
 function buildDemoData() {
@@ -2655,7 +2366,6 @@ function buildDemoData() {
     monthly[mo].dau += v.summary.activeUsers;
     monthly[mo].newUsers += v.summary.newUsers;
   }
-  state.feedback = normalizeFeedback(demoFeedback(rnd));
 
   state.weekly = Object.fromEntries(Object.entries(weekly).map(([k, v]) =>
     [k, { activeUsers: Math.round(v.dau / 3.5), newUsers: v.newUsers }]));
