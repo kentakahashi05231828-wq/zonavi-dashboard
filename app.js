@@ -26,6 +26,11 @@ const el = (tag, attrs = {}, ...kids) => {
   for (const kid of kids.flat()) if (kid != null) n.append(kid.nodeType ? kid : String(kid));
   return n;
 };
+/** 補足文を、意味の切れ目でだけ折り返す（「前の同期間／比」のように割れないため） */
+const phrases = (...parts) => el("span", { class: "jp phrases" },
+  parts.filter(Boolean).map(t => el("span", {}, t)));
+/** 並列の項目。phrases と同じ折り返し方で、項目のあいだを空ける */
+const items = (...parts) => { const n = phrases(...parts); n.classList.add("items"); return n; };
 const svgEl = (tag, attrs = {}) => {
   const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
   for (const [k, v] of Object.entries(attrs)) if (v !== null && v !== undefined) n.setAttribute(k, v);
@@ -39,23 +44,33 @@ const cssVar = name => getComputedStyle(document.documentElement).getPropertyVal
 const chartWidth = (W, avail) => (W > avail ? `width:${W}px` : "width:100%;max-width:100%");
 
 /**
+ * 画面の組み方の境目。styles.css の @media と必ず同じ条件にする。
+ *   盤面（お弁当）… 幅も高さも足りるとき（iPad Pro・MacBook）
+ *   縦積み        … それ以外（iPhone の縦・横、小さくした窓）
+ */
+const STACKED = "(max-width: 900px), (max-height: 560px)";
+const isStacked = () => matchMedia(STACKED).matches;
+/** 左メニューを本文の上に重ねる幅。横に並べると盤面が痩せて数字が折り返すため（iPad の縦持ちも含む） */
+const NAV_OVERLAY = "(max-width: 1200px), (max-height: 560px)";
+const navOverlays = () => matchMedia(NAV_OVERLAY).matches;
+
+/**
  * グラフに使える高さ。
  *
- * 盤面（お弁当）のタイルは高さが有限なので、既定の高さのまま描くと
- * タイルからはみ出して下が隠れる。タイルの中にいるときだけ、
- * 割り当てられた高さに合わせて縮める。
- * 裏の詳細や狭い画面では、もとの高さをそのまま使う。
+ * 盤面のタイルは高さが決まっているので、凡例と注記を置いた残りを
+ * ぴったり使う（低い窓では縮み、iPad の縦持ちでは伸びる）。
+ * 縦積みと裏の詳細では、もとの高さをそのまま使う。
  *
- *   host    グラフを入れる要素
- *   preferred もとの高さ
- *   extra   同じタイルに入る凡例や注記のぶん（実測しても innerHTML を
- *           消した直後で測れないため、見積もりを渡す）
+ *   host      グラフを入れる要素。凡例・注記・空のグラフ枠を
+ *             先に入れてから呼ぶ（その実寸を引くため）
+ *   preferred 盤面でないときの高さ
  */
-function fitHeight(host, preferred, extra = 0) {
+function fitHeight(host, preferred) {
   const body = host.closest(".sec-body");
-  if (!body || !body.closest(".bento")) return preferred;
-  const free = body.clientHeight - 28 - extra;      // 28 は .sec-body の上下パディング
-  return Math.max(110, Math.min(preferred, Math.round(free)));
+  if (!body?.closest(".bento") || isStacked()) return preferred;
+  const cs = getComputedStyle(body);
+  const inner = body.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+  return Math.max(96, Math.floor(inner - host.getBoundingClientRect().height));
 }
 const tabColor = id => cssVar(`--tab-${id}`) || cssVar("--tab-app");
 
@@ -284,10 +299,9 @@ function renderKPIs() {
     el("div", { class: "label", title: "初回起動した端末の累計。App Store の実ダウンロード数ではありません" },
       "合計インストール数"),
     el("div", { class: "value num" }, fmt(installs)),
-    el("div", { class: "delta flat" }, el("span", { class: "jp" },
-      STUDENT_COUNT > 0
-        ? `学生 ${fmt(STUDENT_COUNT)}人の ${((installs / STUDENT_COUNT) * 100).toFixed(1)}% に届いた`
-        : "初回起動した端末の累計")),
+    el("div", { class: "delta flat" }, STUDENT_COUNT > 0
+      ? phrases(`学生${fmt(STUDENT_COUNT)}人の`, `${((installs / STUDENT_COUNT) * 100).toFixed(1)}%に届いた`)
+      : phrases("初回起動した端末の累計")),
   ));
 
   for (const m of metrics) {
@@ -339,15 +353,27 @@ function calendarForView() {
 /** 期間の棒グラフ。進行中の期間は薄く塗って「まだ増える」ことを示す */
 function renderPeriodBars(host, rows, ariaLabel) {
   const max = Math.max(1, ...rows.map(r => r.value));
-  const pad = { t: 14, r: 10, b: 40, l: 46 };
-  // 1本あたり最低 34px を確保する。入りきらないときは縮めずに横スクロールさせる。
-  // （盤面のタイルは幅 400px 前後。56px だと 12週で必ず溢れていた）
-  const avail = Math.max(280, host.clientWidth || 760);
-  const W = Math.max(avail, rows.length * 34 + pad.l + pad.r), H = 200;
+  const avail = Math.max(240, host.clientWidth || 760);
+  const pad = avail < 420 ? { t: 14, r: 2, b: 40, l: 34 } : { t: 14, r: 10, b: 40, l: 46 };
+  // 1本あたり最低 18px。12週ぶんが iPhone の幅にも収まり、いちばん新しい週が
+  // 右に隠れない。それより狭いときだけ横スクロールさせる
+  const W = Math.max(avail, rows.length * 18 + pad.l + pad.r), H = 200;
   const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
   // 本数が少ないと1本が間延びするので、幅に上限を設けて中央に寄せる
   const bw = Math.min(iw / rows.length, 76);
   const x0 = pad.l + (iw - bw * rows.length) / 2;
+  // 棒が細いときは日付と数値を間引く。最新の棒には必ず付くよう、右端から数える
+  const every = need => Math.max(1, Math.ceil(need / bw));
+  const lblStep = every(Math.max(...rows.map(r => r.label.length)) * 7 + 2);
+  const valStep = every(fmt(max).length * 6.4 + 1);
+  const shown = (i, step) => (rows.length - 1 - i) % step === 0;
+  /** 棒の下の文字。右端では中央揃えだと枠の外に出て欠けるので、右揃えにする */
+  const below = (i, text, y, halfWidth) => {
+    const cx = x0 + bw * i + bw / 2, edge = cx + halfWidth > W;
+    const t = svgEl("text", { class: "axis-label", x: edge ? W - 1 : cx, y,
+                              "text-anchor": edge ? "end" : "middle" });
+    t.textContent = text; svg.append(t);
+  };
   const niceMax = niceCeil(max);
   const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img",
                              style: chartWidth(W, avail), "aria-label": ariaLabel });
@@ -373,17 +399,13 @@ function renderPeriodBars(host, rows, ariaLabel) {
     rect.addEventListener("pointerleave", hideTip);
     svg.append(rect);
 
-    const lbl = svgEl("text", { class: "axis-label", x: x0 + bw * i + bw / 2, y: H - 22, "text-anchor": "middle" });
-    lbl.textContent = r.label; svg.append(lbl);
-    if (r.value > 0) {
+    if (shown(i, lblStep)) below(i, r.label, H - 22, r.label.length * 3.5);
+    if (r.value > 0 && shown(i, valStep)) {
       const v = svgEl("text", { class: "axis-label", x: x0 + bw * i + bw / 2,
                                 y: pad.t + ih - h - 6, "text-anchor": "middle", fill: cssVar("--ink-2") });
       v.textContent = fmt(r.value); svg.append(v);
     }
-    if (r.inProgress) {
-      const t = svgEl("text", { class: "axis-label", x: x0 + bw * i + bw / 2, y: H - 8, "text-anchor": "middle" });
-      t.textContent = "集計中"; svg.append(t);
-    }
+    if (r.inProgress) below(i, "集計中", H - 8, 18);
   });
   svg.append(svgEl("line", { class: "baseline", x1: pad.l, x2: W - pad.r, y1: pad.t + ih, y2: pad.t + ih }));
   host.append(el("div", { class: "chart" }, svg));
@@ -427,32 +449,31 @@ function renderUsers() {
   }
 
   // 学内専用アプリなので分母が確定している。台数より「学生の何%に届いたか」が本質
-  const share = n => (STUDENT_COUNT > 0 ? `学生の ${((n / STUDENT_COUNT) * 100).toFixed(1)}%` : null);
+  const share = n => (STUDENT_COUNT > 0 ? `学生の${((n / STUDENT_COUNT) * 100).toFixed(1)}%` : null);
 
   const tile = (label, value, sub, note) => el("div", { class: "card kpi-tile" },
-    el("div", { class: "label", title: note ?? "" }, label),
+    el("div", { class: "label", title: note ?? "" }, phrases(...label)),
     el("div", { class: "value num" }, value),
-    el("div", { class: "delta flat" }, el("span", { class: "jp" }, sub)));
+    el("div", { class: "delta flat" }, items(...sub)));
   const deltaLine = (now, before) => {
     if (!before || !before.value) return "前の期間と比較できません";
     const r = ((now.value - before.value) / before.value) * 100;
-    return `前の期間比 ${r > 0 ? "+" : ""}${r.toFixed(1)}%`;
+    return `前の期間比${r > 0 ? "+" : ""}${r.toFixed(1)}%`;
   };
 
   // 合計インストール数はサマリーの先頭に移したので、ここには出さない。
   // このセクションは「実人数」だけで揃える
-  host.append(el("div", { class: "grid kpi" },
-    tile("週間ユーザー（WAU）", lastWeek ? fmt(lastWeek.value) : "—",
+  host.append(el("div", { class: "grid kpi users-kpi" },
+    tile(["週間ユーザー", "（WAU）"], lastWeek ? fmt(lastWeek.value) : "—",
          lastWeek
-           ? [share(lastWeek.value), `${weekStartDay(lastWeek.key)} の週`, deltaLine(lastWeek, prevWeek)]
-               .filter(Boolean).join(" ／ ")
-           : "データなし",
+           ? [share(lastWeek.value), `${shortDay(weekStartDay(lastWeek.key))}の週`, deltaLine(lastWeek, prevWeek)]
+           : ["データなし"],
          "その週に一度でもアプリを開いた実人数。週に5回開いても1人"),
-    tile("月間ユーザー（MAU）", lastMonth ? fmt(lastMonth.value) : "—",
-         lastMonth ? `${lastMonth.key} ／ ${deltaLine(lastMonth, prevMonth)}` : "データなし",
+    tile(["月間ユーザー", "（MAU）"], lastMonth ? fmt(lastMonth.value) : "—",
+         lastMonth ? [`${Number(lastMonth.key.slice(5, 7))}月`, deltaLine(lastMonth, prevMonth)] : ["データなし"],
          "その月に一度でもアプリを開いた実人数"),
-    tile("粘着度（DAU/WAU）", stickiness === null ? "—" : `${(stickiness * 100).toFixed(0)}%`,
-         stickiness === null ? "データなし" : `週 ${(stickiness * 7).toFixed(1)} 日ペースで使われている`,
+    tile(["粘着度", "（DAU/WAU）"], stickiness === null ? "—" : `${(stickiness * 100).toFixed(0)}%`,
+         stickiness === null ? ["データなし"] : [`週${(stickiness * 7).toFixed(1)}日ペースで使われている`],
          "1日あたりの平均利用者 ÷ その週の実人数。高いほど毎日使われている"),
   ));
 
@@ -514,9 +535,14 @@ function renderTrend() {
     el("span", { class: "item" },
       el("span", { class: "swatch", style: `background:${s.color}` }), s.label))));
 
-  const avail = Math.max(560, host.clientWidth || 900);
-  const W = Math.max(avail, days.length * 16), H = fitHeight(host, 240, 40);
-  const pad = { t: 16, r: 54, b: 26, l: 44 };
+  // 先に枠だけ置き、凡例のぶんを引いた残りの高さで描く
+  const frame = el("div", { class: "chart" });
+  host.append(frame);
+
+  // 線なので点の間隔は詰めてよい。90日でも横スクロールさせず、全体の形を一目で見せる
+  const avail = host.clientWidth || 900;
+  const W = Math.max(260, avail), H = fitHeight(host, W < 480 ? 210 : 240);
+  const pad = { t: 16, r: 46, b: 26, l: 44 };
   const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
   const x = i => pad.l + (days.length === 1 ? iw / 2 : (i / (days.length - 1)) * iw);
   const niceMax = niceCeil(max);
@@ -533,10 +559,10 @@ function renderTrend() {
     const t = svgEl("text", { class: "axis-label", x: pad.l - 8, y: y(v) + 4, "text-anchor": "end" });
     t.textContent = fmt(v); svg.append(t);
   }
-  // x 軸ラベル（詰まりすぎないよう間引く）
-  const step = Math.ceil(days.length / 10);
+  // x 軸ラベル。1つ 46px を見込んで間引き、最終日から数えて重なりを防ぐ
+  const step = Math.max(1, Math.ceil(days.length / Math.max(2, Math.min(10, Math.floor(iw / 46)))));
   days.forEach((d, i) => {
-    if (i % step && i !== days.length - 1) return;
+    if ((days.length - 1 - i) % step) return;
     const t = svgEl("text", { class: "axis-label", x: x(i), y: H - 8, "text-anchor": "middle" });
     t.textContent = shortDay(d); svg.append(t);
   });
@@ -614,12 +640,7 @@ function renderTrend() {
   hit.addEventListener("pointerleave", clearHover);
   hit.addEventListener("pointercancel", clearHover);   // スクロールで中断されたとき
 
-  host.append(el("div", { class: "chart" }, svg));
-
-  if (!cal.length) {
-    host.append(el("p", { class: "hint", style: "margin-top:10px" },
-      "config.js の ACADEMIC_CALENDAR に学年暦を入れると、休業・試験・行事をこのグラフに重ねられます。増減の理由は、たいてい学事暦で説明がつきます。"));
-  }
+  frame.append(svg);
 }
 function niceCeil(v) {
   const p = Math.pow(10, Math.floor(Math.log10(Math.max(v, 1))));
@@ -653,7 +674,7 @@ function renderTabs() {
   host.append(bar);
 
   const max = Math.max(...rows.map(r => r.n));
-  const rank = el("div", { class: "rank" });
+  const rank = el("div", { class: "rank", style: "--rank-name:max-content" });
   for (const r of rows) {
     rank.append(el("div", { class: "rank-row" },
       el("div", { class: "name" },
@@ -741,16 +762,22 @@ function renderHours() {
   if (!max) { host.append(el("div", { class: "empty" }, "この期間のデータはまだありません")); return; }
 
   const seq = [1, 2, 3, 4, 5, 6, 7].map(i => cssVar(`--seq-${i}`));
-  // 340 は盤面のいちばん狭いタイルに合わせた下限（24本＋軸が読める最小）
+  // 注記と枠を先に置き、残りの高さで描く
+  const frame = el("div", { class: "chart" });
+  const peak = vals.indexOf(max);
+  host.append(frame, el("div", { style: "font-size:12px;color:var(--ink-muted);margin-top:8px" },
+    `ピークは${peak}時台（${fmt(max)}回）／横軸は時刻（JST）`));
+
+  // 260 は 24本＋軸が読める下限。iPhone のいちばん狭い幅（約 300px）でも収まる
   // l は y軸ラベルの逃げ。36 だと "2,000" の左端が枠の外に出て切れる
-  const W = Math.max(340, host.clientWidth || 720), H = fitHeight(host, 170, 30),
-        pad = { t: 10, r: 8, b: 26, l: 46 };
+  const avail = host.clientWidth || 720;
+  const W = Math.max(260, avail), H = fitHeight(host, 170),
+        pad = { t: 10, r: 4, b: 26, l: 46 };
   const iw = W - pad.l - pad.r, ih = H - pad.t - pad.b;
   const bw = iw / 24;
-  const avail = Math.max(320, host.clientWidth || 720);   // 下限は W と揃えておく
   const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, role: "img",
                              style: chartWidth(W, avail), "aria-label": "時間帯別の操作回数" });
-  const niceMax = niceCeil(max);
+  const niceMax = niceCeil(max), gap = bw < 14 ? 1 : 1.5;
   for (let i = 0; i <= 2; i++) {
     const v = (niceMax / 2) * i, yy = pad.t + ih - (v / niceMax) * ih;
     svg.append(svgEl("line", { class: "tick-line", x1: pad.l, x2: W - pad.r, y1: yy, y2: yy }));
@@ -761,8 +788,8 @@ function renderHours() {
     const hgt = (v / niceMax) * ih;
     const step = v === 0 ? 0 : Math.min(6, Math.max(0, Math.ceil((v / max) * 7) - 1));
     const r = svgEl("rect", {
-      x: pad.l + bw * h + 1.5, y: pad.t + ih - hgt, width: Math.max(1, bw - 3),
-      height: Math.max(v > 0 ? 2 : 0, hgt), rx: 4, fill: v === 0 ? cssVar("--grid") : seq[step],
+      x: pad.l + bw * h + gap, y: pad.t + ih - hgt, width: Math.max(1, bw - gap * 2),
+      height: Math.max(v > 0 ? 2 : 0, hgt), rx: Math.min(4, bw / 4), fill: v === 0 ? cssVar("--grid") : seq[step],
     });
     r.addEventListener("pointerenter", ev => showTip(ev, `${h}時台`, [["操作回数", fmt(v)], ["全体比", pct(v, vals.reduce((a, b) => a + b, 0))]]));
     r.addEventListener("pointermove", moveTip);
@@ -774,11 +801,7 @@ function renderHours() {
     }
   });
   svg.append(svgEl("line", { class: "baseline", x1: pad.l, x2: W - pad.r, y1: pad.t + ih, y2: pad.t + ih }));
-  host.append(el("div", { class: "chart" }, svg));
-
-  const peak = vals.indexOf(max);
-  host.append(el("div", { style: "font-size:12px;color:var(--ink-muted);margin-top:8px" },
-    `ピークは ${peak}時台（${fmt(max)}回）／横軸は時刻（JST）`));
+  frame.append(svg);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -868,9 +891,9 @@ function renderWidgets() {
       el("h3", { style: "font-size:13px;margin-bottom:12px" }, title));
     if (!rows.length) { card.append(el("div", { class: "empty" }, "データなし")); return card; }
     const max = Math.max(...rows.map(r => r.n));
-    const rank = el("div", { class: "rank" });
+    const rank = el("div", { class: "rank", style: "--rank-name:minmax(120px,1fr)" });
     for (const r of rows) {
-      const row = el("div", { class: "rank-row", style: "grid-template-columns:minmax(120px,1fr) 1fr auto" },
+      const row = el("div", { class: "rank-row" },
         el("div", { class: "name", title: r.key ?? "" }, el("span", { class: "txt" }, r.label)),
         el("div", { class: "track" },
           el("div", { class: "fill",
@@ -959,9 +982,9 @@ function renderAppBar() {
       return card;
     }
     const max = Math.max(...rows.map(r => r.n));
-    const rank = el("div", { class: "rank" });
+    const rank = el("div", { class: "rank", style: "--rank-name:minmax(110px,1fr)" });
     for (const r of rows.sort((a, b) => b.n - a.n)) {
-      const row = el("div", { class: "rank-row", style: "grid-template-columns:minmax(110px,1fr) 1fr auto" },
+      const row = el("div", { class: "rank-row" },
         el("div", { class: "name", title: r.note },
           el("span", { class: "dot", style: `background:${tone}` }),
           el("span", { class: "txt" }, r.label)),
@@ -987,9 +1010,9 @@ function renderAppBar() {
   if (!cntRows.length) cntCard.append(el("div", { class: "empty" }, "この期間は該当する端末がありません"));
   else {
     const max = Math.max(...cntRows.map(r => r.n));
-    const rank = el("div", { class: "rank" });
+    const rank = el("div", { class: "rank", style: "--rank-name:minmax(110px,1fr)" });
     for (const r of cntRows) {
-      rank.append(el("div", { class: "rank-row", style: "grid-template-columns:minmax(110px,1fr) 1fr auto" },
+      rank.append(el("div", { class: "rank-row" },
         el("div", { class: "name" }, el("span", { class: "txt" }, r.label)),
         el("div", { class: "track" },
           el("div", { class: "fill", style: `width:${(r.n / max) * 100}%;background:${tabColor("home")}` })),
@@ -1037,10 +1060,10 @@ function renderBreakdowns() {
         : "データなし"));
     } else {
       const max = Math.max(...rows.map(r => r.v));
-      const rank = el("div", { class: "rank" });
+      const rank = el("div", { class: "rank", style: "--rank-name:minmax(88px,120px)" });
       const tone = tabColor(b.tone ?? "home");
       for (const r of rows.slice(0, b.limit ?? 6)) {
-        rank.append(el("div", { class: "rank-row", style: "grid-template-columns:minmax(88px,120px) 1fr auto" },
+        rank.append(el("div", { class: "rank-row" },
           el("div", { class: "name" }, el("span", { class: "txt" }, b.format(r.k))),
           el("div", { class: "track" },
             el("div", { class: "fill", style: `width:${(r.v / max) * 100}%;background:${tone}` })),
@@ -1074,11 +1097,11 @@ function renderWeekdays() {
     return;
   }
   const max = Math.max(...vals);
-  const rank = el("div", { class: "rank" });
+  const rank = el("div", { class: "rank", style: "--rank-name:44px" });
   vals.forEach((v, i) => {
     const weekend = i === 0 || i === 6;
     const color = weekend ? cssVar("--ink-muted") : tabColor("schedule");
-    const row = el("div", { class: "rank-row", style: "grid-template-columns:44px 1fr auto" },
+    const row = el("div", { class: "rank-row" },
       el("div", { class: "name" }, el("span", { class: "txt" }, `${DOW_LABELS[i]}曜`)),
       el("div", { class: "track" },
         el("div", { class: "fill", style: `width:${(v / max) * 100}%;background:${color}` })),
@@ -1114,13 +1137,14 @@ function renderTable() {
 
   const table = el("table", {},
     el("thead", {}, el("tr", {},
-      el("th", {}, "区分"), el("th", {}, "機能"),
+      el("th", { class: "c-group" }, "区分"), el("th", {}, "機能"),
       el("th", { class: "n" }, `期間内（${state.rangeDays}日）`),
-      el("th", { class: "n" }, "累計"), el("th", {}, "イベントキー"))),
+      el("th", { class: "n" }, "累計"), el("th", { class: "c-key" }, "イベントキー"))),
     el("tbody", {}, rows.map(r => el("tr", {},
-      el("td", {}, r.group), el("td", {}, r.label),
+      el("td", { class: "c-group" }, r.group),
+      el("td", {}, r.label, el("small", { class: "in-cell" }, r.group)),
       el("td", { class: "n" }, fmt(r.range)), el("td", { class: "n" }, fmt(r.total)),
-      el("td", { style: "color:var(--ink-muted);font-family:var(--font-en);font-size:12px" }, r.key)))));
+      el("td", { class: "c-key" }, r.key)))));
   host.append(el("div", { class: "table-wrap" }, table));
   state.csvRows = rows;
 }
@@ -1623,9 +1647,9 @@ function renderReport() {
     if (!list.length) card.append(el("div", { class: "empty" }, "目立った動きはありません"));
     else {
       const max = Math.max(...list.map(x => Math.abs(x.diff)));
-      const rank = el("div", { class: "rank" });
+      const rank = el("div", { class: "rank", style: "--rank-name:minmax(96px,1fr)" });
       for (const x of list) {
-        rank.append(el("div", { class: "rank-row", style: "grid-template-columns:minmax(96px,1fr) 1fr auto" },
+        rank.append(el("div", { class: "rank-row" },
           el("div", { class: "name" },
             el("span", { class: "dot", style: `background:${tabColor(x.tab)}` }),
             el("span", { class: "txt" }, x.label)),
@@ -1712,11 +1736,14 @@ function render() {
   renderTable();
   renderReport();   // まとめなので最後に置く
   const t = state.updatedAt;
-  $("#updated").textContent = t
+  const updated = t
     ? `最終更新 ${t.toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}`
     : "";
-  $("#range-note").textContent =
-    `${rangeDaysList()[0]} 〜 ${rangeDaysList().at(-1)}（JST）`;
+  const range = `${rangeDaysList()[0]} 〜 ${rangeDaysList().at(-1)}（JST）`;
+  // 幅があるときは絞り込みバーの右端、縦積みのときは本文のいちばん上に出す（styles.css で切り替え）
+  $("#updated").textContent = $("#updated-m").textContent = updated;
+  $("#range-note").textContent = $("#range-note-m").textContent = range;
+  drawnFor = sizeKey();
   markOverflowingTiles();
   animateBento();
 }
@@ -1809,6 +1836,11 @@ function animateBento() {
   $$('details.section[data-face="front"]').forEach((tile, i) => {
     const base = 80 + i * 110;
     for (const v of tile.querySelectorAll(".kpi-tile .value")) countUp(v, { delay: base, token });
+    // 数え上げる間に値の桁が増えると列幅が動くので、先に最終の幅で留める
+    for (const rank of tile.querySelectorAll(".rank")) {
+      const w = Math.max(0, ...[...rank.querySelectorAll(".val")].map(v => v.getBoundingClientRect().width));
+      if (w) rank.style.setProperty("--rank-val", `${Math.ceil(w)}px`);
+    }
     tile.querySelectorAll(".rank-row").forEach((row, k) => {
       const d = base + k * 60;
       const fill = row.querySelector(".track .fill");
@@ -1914,7 +1946,7 @@ function setNavOpen(on) {
   tg.setAttribute("aria-expanded", String(on));
   tg.setAttribute("aria-pressed", String(on));
   tg.setAttribute("aria-label", on ? "項目の一覧を閉じる" : "表示する項目を選ぶ");
-  if (!matchMedia("(max-width: 900px)").matches) {
+  if (!navOverlays()) {
     try { localStorage.setItem(NAV_OPEN_KEY, on ? "1" : "0"); } catch { /* 同上 */ }
   }
 }
@@ -1923,7 +1955,7 @@ function initNav() {
   const inner = $("#sidenav-inner");
   const secs = $$('details.section[data-face="detail"]');
   const titleOf = sec => sec.querySelector("h2")?.firstChild?.textContent?.trim() ?? sec.id;
-  const narrow = () => matchMedia("(max-width: 900px)").matches;
+  const narrow = navOverlays;
 
   const item = (cls, attrs, ...kids) => el("button", { class: `nav-item ${cls}`, type: "button", ...attrs }, ...kids);
   const icon = name => svgEl("svg", { class: "ic" });
@@ -1980,7 +2012,10 @@ function initNav() {
   } catch { /* 既定に戻す */ }
   // 以前選んでいた分類がなくなっていたら（アンケートを外した「利用者の声」など）すべて表示に戻す
   applyGroup(SECTION_GROUPS.some(g => g.key === saved) ? saved : "*");
-  setNavOpen(savedOpen === "1");   // 盤面の幅を優先して既定は閉じる
+  // 盤面の幅を優先して既定は閉じる。引き出し式のときは本文を覆うので、前回の状態を引き継がない
+  setNavOpen(savedOpen === "1" && !navOverlays());
+  // 向きを変えて引き出し式に切り替わったときも、覆ったままにしない
+  matchMedia(NAV_OVERLAY).addEventListener("change", e => { if (e.matches) setNavOpen(false); });
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -2035,6 +2070,7 @@ function openDrawer() {
   const d = $("#drawer");
   if (d.classList.contains("open")) return;
   d.classList.add("open");
+  document.body.classList.add("drawer-open");
   d.setAttribute("aria-hidden", "false");
   $("#drawer-backdrop").hidden = false;
   $("#open-drawer").setAttribute("aria-expanded", "true");
@@ -2048,6 +2084,7 @@ function closeDrawer() {
   const d = $("#drawer");
   if (!d.classList.contains("open")) return;
   d.classList.remove("open");
+  document.body.classList.remove("drawer-open");
   d.setAttribute("aria-hidden", "true");
   $("#drawer-backdrop").hidden = true;
   $("#open-drawer").setAttribute("aria-expanded", "false");
@@ -2062,7 +2099,6 @@ function initDrawer() {
   document.body.classList.add("has-bento");
   // #details 付きで開くと裏から始まる。項目を人に見せるときのリンク用
   if (location.hash === "#details") openDrawer();
-  addEventListener("resize", markOverflowingTiles);
 }
 
 function persistSections(secs) {
@@ -2373,19 +2409,34 @@ function buildDemoData() {
     [k, { activeUsers: Math.round(v.dau / 9.5), newUsers: v.newUsers }]));
 }
 
-let resizeTimer;
-addEventListener("resize", () => {
-  clearTimeout(resizeTimer);
-  resizeTimer = setTimeout(() => {
-    if ($("#app").hidden) return;
+// 回転・窓の大きさ・左メニューの開閉で盤面の大きさが変わったら、グラフを描き直す。
+// iPhone の Safari はスクロールのたびに上下のバーが伸び縮みして resize が飛ぶので、
+// 縦積みのときは幅が変わったときだけにする（読んでいる途中で描き直さない）
+let redrawTimer, drawnFor = "";
+const CHART_TILES = ["#sec-users", "#sec-trend", "#sec-hours"];
+/** いまのタイルの大きさ。描いたときと違っていれば描き直す合図になる */
+const sizeKey = () => CHART_TILES.map(id => {
+  const b = $(`${id} .sec-body`);
+  return isStacked() ? b.clientWidth : `${b.clientWidth}x${b.clientHeight}`;
+}).join();
+function redrawIfResized() {
+  clearTimeout(redrawTimer);
+  redrawTimer = setTimeout(() => {
+    if ($("#app").hidden || !state.updatedAt) return;
+    markScrollable();
+    if (sizeKey() === drawnFor) return;
     // 開いているセクションだけ描き直す（閉じたままだと幅が測れない）
     const open = id => $(id)?.open;
     if (open("#sec-users"))  renderUsers();
     if (open("#sec-trend"))  renderTrend();
     if (open("#sec-hours"))  renderHours();
-    markScrollable();
-  }, 180);
-});
+    drawnFor = sizeKey();
+    markOverflowingTiles();
+  }, 160);
+}
+addEventListener("resize", redrawIfResized);
+const tileWatcher = new ResizeObserver(redrawIfResized);
+for (const id of CHART_TILES) tileWatcher.observe($(`${id} .sec-body`));
 
 // ─────────────────────────────────────────────────────────────
 // 公開版の更新を拾う

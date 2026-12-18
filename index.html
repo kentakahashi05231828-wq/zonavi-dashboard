@@ -99,14 +99,14 @@
           <button data-days="90">90日</button>
         </div>
         <button class="btn" id="open-drawer" aria-expanded="false" aria-controls="drawer">
-          <svg class="ic" aria-hidden="true"><use href="#ic-table_chart"/></svg><span class="lb">詳細情報</span>
+          <svg class="ic" aria-hidden="true"><use href="#ic-table_chart"/></svg><span class="lb">詳細<span class="lb-long">情報</span></span>
           <span class="n num" id="drawer-count"></span></button>
         <span class="bar-sep" aria-hidden="true"></span>
-        <button class="btn" id="refresh" title="最新のデータを取得">
+        <button class="btn" id="refresh" title="最新のデータを取得" aria-label="更新">
           <svg class="ic" aria-hidden="true"><use href="#ic-refresh"/></svg><span class="lb">更新</span></button>
         <button class="btn icon-only" id="theme-toggle" aria-label="表示モードを切り替え">
           <svg class="ic" aria-hidden="true"><use id="theme-ic" href="#ic-dark_mode"/></svg></button>
-        <div class="meta">
+        <div class="meta bar-meta">
           <span id="range-note"></span><span id="updated"></span>
         </div>
       </div>
@@ -125,6 +125,10 @@
       </nav>
 
       <main>
+      <!-- 縦積みのときの期間と更新時刻。バーに並べると画面の外へ押し出されるため -->
+      <div class="meta main-meta">
+        <span id="range-note-m"></span><span id="updated-m"></span>
+      </div>
       <div class="demo-banner" id="demo-banner" hidden>
         <strong>デモ表示</strong>
         <span>この画面の数値はすべて架空のサンプルです。実際の利用状況ではありません。</span>
@@ -134,18 +138,18 @@
       <div class="card" id="load-error" hidden></div>
 
       <div class="bento" id="bento">
-<details class="section" id="sec-summary" data-face="front" style="grid-area:1 / 1 / 4 / 13" data-group="overview" data-render="renderKPIs" open>
+<details class="section" id="sec-summary" data-face="front" style="grid-area:summary" data-group="overview" data-render="renderKPIs" open>
         <summary>
           <svg class="sec-ic" aria-hidden="true"><use href="#ic-summarize"/></svg>
           <h2>サマリー</h2>
           <span class="hint">合計インストール数だけは累計。ほかは選択期間の合計で、増減は直前の同じ長さの期間との比較。</span>
         </summary>
         <div class="sec-body">
-          <div class="grid kpi" id="kpis"></div>
+          <div class="grid kpi summary-kpi" id="kpis"></div>
         </div>
       </details>
 
-<details class="section" id="sec-users" data-face="front" style="grid-area:4 / 1 / 9 / 5" data-group="overview" data-render="renderUsers" open>
+<details class="section" id="sec-users" data-face="front" style="grid-area:users" data-group="overview" data-render="renderUsers" open>
         <summary>
           <svg class="sec-ic" aria-hidden="true"><use href="#ic-group"/></svg>
           <h2>ユーザー数<span class="tag">実人数</span></h2>
@@ -154,7 +158,7 @@
         <div class="sec-body"><div id="users"></div></div>
       </details>
 
-<details class="section" id="sec-trend" data-face="front" style="grid-area:4 / 5 / 9 / 13" data-group="usage" data-render="renderTrend" open>
+<details class="section" id="sec-trend" data-face="front" style="grid-area:trend" data-group="usage" data-render="renderTrend" open>
         <summary>
           <svg class="sec-ic" aria-hidden="true"><use href="#ic-show_chart"/></svg>
           <h2>日別の推移</h2>
@@ -163,7 +167,7 @@
         <div class="sec-body"><div class="card"><div id="trend"></div></div></div>
       </details>
 
-<details class="section" id="sec-tabs" data-face="front" style="grid-area:9 / 1 / 13 / 7" data-group="usage" data-render="renderTabs" open>
+<details class="section" id="sec-tabs" data-face="front" style="grid-area:tabs" data-group="usage" data-render="renderTabs" open>
         <summary>
           <svg class="sec-ic" aria-hidden="true"><use href="#ic-tab"/></svg>
           <h2>タブ別の使われ方</h2>
@@ -172,7 +176,7 @@
         <div class="sec-body"><div class="card"><div id="tabs-chart"></div></div></div>
       </details>
 
-<details class="section" id="sec-hours" data-face="front" style="grid-area:9 / 7 / 13 / 13" data-group="usage" data-render="renderHours" open>
+<details class="section" id="sec-hours" data-face="front" style="grid-area:hours" data-group="usage" data-render="renderHours" open>
         <summary>
           <svg class="sec-ic" aria-hidden="true"><use href="#ic-schedule"/></svg>
           <h2>時間帯別の利用</h2>

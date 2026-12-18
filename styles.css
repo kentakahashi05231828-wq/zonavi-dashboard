@@ -77,7 +77,11 @@
 
   --max-width: 1200px;
   --header-h: 60px;
-  --bar-h: 59px;   /* 絞り込みバーの実測高さ。サイドメニューの上端をここに合わせる */
+  --bar-h: 59px;   /* 絞り込みバーの高さ（盤面のとき）。サイドメニューの上端もここに合わせる */
+  --gutter: 20px;  /* 画面の左右の余白。ロゴ・バー・本文の左端をこれで揃える */
+  /* 横向きの iPhone でカメラ側を避けるぶん。帯の地色は端まで敷き、中身だけ内側に置く */
+  --inset-l: env(safe-area-inset-left, 0px);
+  --inset-r: env(safe-area-inset-right, 0px);
   /* 状態バーの高さ。ホーム画面から開いたときだけ値が入る（末尾の PWA 節） */
   --safe-top: 0px;
 }
@@ -167,10 +171,9 @@
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 html, body { margin: 0; padding: 0; }
+/* iPhone を横にしたとき、Safari が文字だけを勝手に拡大するのを止める */
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
 body {
-  /* viewport-fit=cover なので、横向きのときはノッチの側を空ける */
-  padding-left: env(safe-area-inset-left, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
   background: var(--plane);
   color: var(--ink);
   font-family: var(--font-jp);
@@ -192,7 +195,7 @@ code {
   position: sticky; top: var(--safe-top); z-index: 40;
   height: var(--header-h);
   display: flex; align-items: center; gap: var(--s-md);
-  padding: 0 var(--s-xl);
+  padding: 0 calc(var(--gutter) + var(--inset-r)) 0 calc(var(--gutter) + var(--inset-l));
   background: color-mix(in srgb, var(--plane) 82%, transparent);
   backdrop-filter: saturate(180%) blur(14px);
   -webkit-backdrop-filter: saturate(180%) blur(14px);
@@ -214,7 +217,7 @@ code {
 /* ── 絞り込みバー（グラフの上に1行でまとめる） ── */
 .filterbar {
   position: sticky; top: calc(var(--safe-top) + var(--header-h)); z-index: 30;
-  padding: 9px var(--s-xl);
+  padding: 8px calc(var(--gutter) + var(--inset-r)) 8px calc(var(--gutter) + var(--inset-l));
   background: color-mix(in srgb, var(--plane) 88%, transparent);
   backdrop-filter: saturate(180%) blur(14px);
   -webkit-backdrop-filter: saturate(180%) blur(14px);
@@ -235,11 +238,14 @@ code {
 }
 .bar-scroll > * { flex: none; }
 .bar-sep { width: 1px; height: 20px; background: var(--border); margin: 0 var(--s-xs); }
-.filterbar .meta {
-  margin-left: auto; display: flex; gap: var(--s-md); align-items: center;
-  font-family: var(--font-en); font-size: 12px; color: var(--ink-muted);
-  white-space: nowrap; padding-left: var(--s-sm);
+/* 期間と更新時刻。幅があるときはバーの右端、縦積みのときは本文のいちばん上に出す。
+   バーに並べたままだと iPhone では画面の外へ押し出され、あることに気づけない */
+.bar-meta, .main-meta {
+  display: flex; gap: var(--s-md); align-items: center;
+  font-family: var(--font-en); font-size: 12px; color: var(--ink-muted); white-space: nowrap;
 }
+.bar-meta { margin-left: auto; padding-left: var(--s-sm); }
+.main-meta { display: none; }
 
 /* ── 操作部品 ── */
 .seg {
@@ -290,7 +296,10 @@ code {
   transition: grid-template-columns .22s ease;
 }
 .layout.nav-open { grid-template-columns: 244px minmax(0, 1fr); }
-main { padding: var(--s-xl) var(--s-xl) 72px; min-width: 0; }
+main {
+  padding: var(--s-xl) calc(var(--gutter) + var(--inset-r)) 72px calc(var(--gutter) + var(--inset-l));
+  min-width: 0;
+}
 
 /* メニューはヘッダーの下に貼り付いたまま、自分の中だけでスクロールする。
    sticky を中の要素に付けると親の overflow:hidden に閉じ込められて
@@ -352,8 +361,9 @@ main { padding: var(--s-xl) var(--s-xl) 72px; min-width: 0; }
   vertical-align: 1px;
 }
 
-/* 900px 以下はサイドメニューを引き出し式にする */
-@media (max-width: 900px) {
+/* 横に並べると本文が痩せる画面（iPhone、縦持ちの iPad、小さくした窓）では、
+   サイドメニューを上に重ねる引き出し式にする。条件は app.js の NAV_OVERLAY と必ず揃える */
+@media (max-width: 1200px), (max-height: 560px) {
   .layout, .layout.nav-open { grid-template-columns: minmax(0, 1fr); }
   .sidenav {
     position: fixed; z-index: 60; left: 0; top: var(--safe-top);
@@ -421,19 +431,63 @@ main { padding: var(--s-xl) var(--s-xl) 72px; min-width: 0; }
 }
 .section[open] > summary::after { transform: rotate(-135deg); margin-top: -2px; }
 .section > summary:hover::after { border-color: var(--g-t, var(--accent)); }
-.sec-body { padding: 18px; }
+/* 中の列数は画面の幅ではなく、この箱の幅で決める（下の @container）。
+   同じ 1366px の画面でも、タイルの幅は置き場所で 3倍ちがうため */
+.sec-body { padding: 18px; container-type: inline-size; }
 
 /* パネルの枠と二重にならないよう、単独で置かれたカードは枠と余白を外す */
 .sec-body > .card { border: 0; border-radius: 0; padding: 0; background: transparent; }
 
 /* KPI は枠なしのセルにして縦罫だけで区切る。箱を減らし、視線を数字そのものへ */
-.sec-body .grid.kpi { gap: 0; }
+.sec-body .grid.kpi { gap: var(--s-lg) 0; }
 .sec-body .grid.kpi > .card {
   border: 0; border-left: 1px solid var(--border); border-radius: 0;
-  padding: 2px 20px; background: transparent;
+  padding: 2px 18px; background: transparent;
 }
 .sec-body .grid.kpi > .card:first-child { border-left: 0; padding-left: 2px; }
 .sec-body .grid.kpi > .card:hover { transform: none; }
+
+/* サマリーは6項目。6・3・2 のどれかの列数にしかしない。
+   自動で折り返すと 4＋2 や 5＋1 になり、段ごとに縦罫の位置がずれる */
+.sec-body .summary-kpi.kpi { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+@container (max-width: 1060px) {
+  .sec-body .summary-kpi.kpi { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+@container (min-width: 520.1px) and (max-width: 1060px) {
+  .sec-body .summary-kpi.kpi > .card:nth-child(3n + 1) { border-left: 0; padding-left: 2px; }
+}
+
+/* ユーザー数は3項目。幅があれば横に3つ、なければ「名前と補足｜数字」の行にして積む。
+   狭いまま横に並べると、補足が1行5文字で折り返してしまう */
+.sec-body .users-kpi.kpi { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@container (max-width: 660px) {
+  .sec-body .users-kpi.kpi { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .sec-body .users-kpi.kpi > .card:nth-child(n) {
+    display: grid; grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "label value" "sub value";
+    align-content: center; align-items: center; column-gap: var(--s-lg);
+    padding: 9px 2px; background: transparent;
+    border: 0; border-top: 1px solid var(--border); border-radius: 0;
+  }
+  .sec-body .users-kpi.kpi > .card:first-child { border-top: 0; }
+  .users-kpi .label { grid-area: label; align-self: end; }
+  .users-kpi .value { grid-area: value; text-align: right; }
+  .sec-body .users-kpi .value, .sec-body .users-kpi .delta { margin-top: 0; }
+  .users-kpi .delta { grid-area: sub; align-self: start; }
+}
+
+/* 狭い箱では2列のカードにする。奇数個のときは先頭（主役）を全幅にして、欠けを作らない */
+@container (max-width: 520px) {
+  .sec-body .grid.kpi:not(.users-kpi) { gap: var(--s-sm); grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sec-body .grid.kpi:not(.users-kpi) > .card:nth-child(n) {
+    border: 1px solid var(--border); border-radius: var(--r-md); padding: 11px 13px;
+  }
+  .sec-body .grid.kpi:not(.users-kpi) > .card:first-child {
+    background: color-mix(in srgb, var(--g, var(--tab-home)) 9%, transparent);
+    border-color: color-mix(in srgb, var(--g, var(--tab-home)) 34%, transparent);
+  }
+  .sec-body .grid.kpi:not(.users-kpi) > .card:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+}
 .section .tag {
   font-family: var(--font-jp); font-size: 11px; font-weight: 700; letter-spacing: .06em;
   color: var(--g-t, var(--accent)); background: var(--surface);
@@ -459,15 +513,20 @@ main { padding: var(--s-xl) var(--s-xl) 72px; min-width: 0; }
    横スクロールさせたいグラフがページごと押し広げる。0 にして .chart 側で受ける */
 .grid > * { min-width: 0; }
 .grid.kpi   { grid-template-columns: repeat(auto-fit, minmax(168px, 1fr)); }
-.grid.two   { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
-.grid.three { grid-template-columns: repeat(auto-fit, minmax(264px, 1fr)); }
+/* min(…, 100%) がないと、iPhone で箱より広い列ができて右端が切れる */
+.grid.two   { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
+.grid.three { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 
 .kpi-tile { transition: transform .18s ease, border-color .18s ease; }
 
 /* 先頭＝そのセクションで最初に見る数字。ここだけバスの青と大きめの文字にして、
    視線の入口をひとつに絞る。2番目以降を黒のまま揃えるのは、
    複数を色分けすると「どれが1番か」が読めなくなるため */
-.sec-body .grid.kpi > .card:nth-child(1) .value { color: var(--g-t, var(--seq-6)); font-size: 39px; }
+.sec-body .grid.kpi > .card:nth-child(1) .value { color: var(--g-t, var(--seq-6)); font-size: 37px; }
+/* 表の2つ（サマリー・ユーザー数）は、箱の幅に合わせて数字の大きさを決める */
+.sec-body .summary-kpi .value, .sec-body .users-kpi .value { font-size: clamp(27px, 2.1cqi, 36px); }
+.sec-body .summary-kpi.kpi > .card:nth-child(1) .value,
+.sec-body .users-kpi.kpi > .card:nth-child(1) .value { font-size: clamp(30px, 2.3cqi, 39px); }
 .sec-body .grid.kpi > .card:nth-child(1) .label { color: var(--ink); font-weight: 700; }
 .kpi-tile:hover { transform: translateY(-3px); border-color: var(--border-hi); }
 .kpi-tile .label {
@@ -482,7 +541,11 @@ main { padding: var(--s-xl) var(--s-xl) 72px; min-width: 0; }
 .kpi-tile .delta.up   { color: var(--good); }
 .kpi-tile .delta.down { color: var(--critical); }
 .kpi-tile .delta.flat { color: var(--ink-muted); }
-.kpi-tile .delta .jp  { font-family: var(--font-jp); color: var(--ink-muted); }
+.kpi-tile .delta .jp  { font-family: var(--font-jp); color: var(--ink-muted); display: inline-block; }
+/* 補足文は意味の切れ目でだけ折り返す（app.js の phrases / items） */
+.kpi-tile .phrases, .kpi-tile .delta .phrases { display: inline-flex; flex-wrap: wrap; }
+.kpi-tile .phrases.items { column-gap: 1em; }
+.phrases > span { white-space: nowrap; }
 
 /* ── グラフ ── */
 .chart { width: 100%; overflow-x: auto; }
@@ -498,25 +561,35 @@ main { padding: var(--s-xl) var(--s-xl) 72px; min-width: 0; }
 .legend .swatch { width: 10px; height: 10px; border-radius: 3px; }
 
 /* ── ランキング行 ── */
-.rank { display: grid; gap: 9px; }
-.rank-row { display: grid; grid-template-columns: minmax(150px, 260px) 1fr auto; gap: var(--s-md); align-items: center; }
+/* 列は .rank 側で決め、行は subgrid で乗るだけにする。行ごとに列を持たせると
+   値の桁数で土台の長さが変わり、棒どうしを見比べられない。
+   名前の列幅は --rank-name（app.js が項目ごとに渡す）、値の列幅は --rank-val */
+.rank {
+  display: grid; gap: 9px var(--s-md);
+  grid-template-columns: var(--rank-name, minmax(150px, 260px)) minmax(0, 1fr) var(--rank-val, auto);
+}
+.rank-row { display: grid; grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
 .rank-row .name { font-size: 13px; display: flex; align-items: center; gap: 7px; min-width: 0; }
 .rank-row .name .dot { width: 8px; height: 8px; border-radius: 3px; flex: none; }
-.rank-row .name .txt { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-row .name .txt { min-width: 0; line-height: 1.45; overflow-wrap: anywhere; }
 .rank-row .track { background: var(--surface-2); border-radius: var(--r-sm); height: 16px; position: relative; }
 /* 起点の角は立て、値の端だけ丸める（どこが 0 かを見失わないため） */
 .rank-row .fill {
   height: 100%; border-radius: 2px 4px 4px 2px; min-width: 2px;
   transition: width .35s cubic-bezier(.16, 1, .3, 1);
 }
-.rank-row .val { font-family: var(--font-en); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.rank-row .val .share { font-family: var(--font-jp); color: var(--ink-muted); font-size: 12px; margin-left: 6px; }
+.rank-row .val { font-family: var(--font-en); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
+.rank-row .val .share {
+  display: inline-block; min-width: 3.3em; text-align: right;
+  font-family: var(--font-jp); color: var(--ink-muted); font-size: 12px; margin-left: 6px;
+}
 .rank-group {
   font-size: 11.5px; font-weight: 700; color: var(--ink-2); letter-spacing: .06em;
   margin: var(--s-lg) 0 var(--s-sm); display: flex; align-items: center; gap: var(--s-sm);
 }
 .rank-group:first-child { margin-top: 0; }
 .more-btn {
+  grid-column: 1 / -1;
   appearance: none; border: 0; background: none; cursor: pointer; justify-self: start;
   font-family: inherit; font-size: 12.5px; color: var(--g-t, var(--accent));
   padding: 6px 2px; text-align: left;
@@ -532,6 +605,8 @@ th { font-size: 12px; color: var(--ink-2); font-weight: 700; letter-spacing: .04
 td.n, th.n { text-align: right; font-family: var(--font-en); font-variant-numeric: tabular-nums; }
 tbody tr:hover { background: var(--surface-2); }
 .table-wrap { overflow-x: auto; }
+td.c-key { color: var(--ink-muted); font-family: var(--font-en); font-size: 12px; }
+td .in-cell { display: none; }
 
 /* ── レポート ── */
 #report .headline { font-size: 15px; line-height: 1.9; margin: 0 0 var(--s-xs); }
@@ -619,52 +694,38 @@ main > footer p { margin: 0; }
 
 /* ── スマホ ── */
 @media (max-width: 720px) {
+  :root { --gutter: 16px; }
   body { font-size: 13.5px; }
-  .topbar { padding: 0 var(--s-lg); gap: var(--s-sm); }
+  .topbar { gap: var(--s-sm); }
   .brand .sub { display: none; }
-  .btn .lb { display: none; }
-  .btn { padding: 8px 11px; }
-  .filterbar { padding: var(--s-sm) var(--s-lg); }
-  .filterbar .meta { font-size: 11px; gap: var(--s-sm); }
-  .seg button { padding: 5px 11px; }
 
-  main { padding: var(--s-md) var(--s-lg) 56px; }
   .section { margin-bottom: var(--s-md); border-radius: var(--r-md); }
   .section > summary {
     grid-template-columns: auto minmax(0, 1fr);
     column-gap: 10px; row-gap: 2px;
-    padding: 12px 32px 12px 14px;
+    padding: 12px 36px 12px 14px;
   }
   /* 2行になるので、キャレットは中央ではなく見出しの行に合わせる */
-  .section > summary::after { right: 14px; top: 20px; margin-top: 0; }
-  .section[open] > summary::after { top: 18px; margin-top: 0; }
+  .section > summary::after { right: 16px; top: 20px; margin-top: 0; }
+  .section[open] > summary::after { top: 22px; margin-top: 0; }
   .section > summary .sec-ic { grid-area: 1 / 1; }
   .section > summary h2     { grid-area: 1 / 2; font-size: 15.5px; }
-  .section > summary .hint  { grid-area: 2 / 2; font-size: 11.5px; line-height: 1.65; }
+  .section > summary .hint  { grid-area: 2 / 2; font-size: 12px; line-height: 1.65; }
   .sec-body { padding: 14px; }
-  /* 2 列に折り返すと縦罫の位置が合わなくなるので、スマホではカードに戻す */
-  .sec-body .grid.kpi { gap: var(--s-sm); }
-  .sec-body .grid.kpi > .card,
-  .sec-body .grid.kpi > .card:first-child {
-    border: 1px solid var(--border); border-radius: var(--r-md);
-    padding: var(--s-md) 14px;   /* セル用の padding-left:2px を打ち消す */
-  }
-  /* スマホはカード表示なので、主役だけ薄い青地にして一目で分かるようにする */
-  .sec-body .grid.kpi > .card:nth-child(1) {
-    background: color-mix(in srgb, var(--g, var(--tab-home)) 9%, transparent);
-    border-color: color-mix(in srgb, var(--g, var(--tab-home)) 34%, transparent);
-  }
 
   .grid { gap: var(--s-sm); }
-  .grid.kpi { grid-template-columns: repeat(auto-fit, minmax(142px, 1fr)); }
   .card { padding: var(--s-md) 14px; border-radius: var(--r-md); }
-  .kpi-tile .value { font-size: 27px; }
-  .kpi-tile:hover { transform: none; }
-  .rank-row { grid-template-columns: minmax(104px, 1fr) 1.1fr auto; gap: var(--s-sm); }
-  .rank-row .val .share { display: block; margin-left: 0; }
   .insight .act { display: block; }
   .insight .act > span { display: inline-block; margin-right: var(--s-sm); }
-  .toolbar .field { min-width: 0; flex: 1 1 140px; }
+  .toolbar .field { min-width: 0; flex: 1 1 100%; }
+
+  /* 全データ表は「機能｜期間内｜累計」の3列にたたむ。区分は機能名の下に添え、
+     イベントキーは CSV に入っているので画面では省く */
+  .c-group, .c-key { display: none; }
+  td .in-cell { display: block; font-size: 11px; line-height: 1.5; color: var(--ink-muted); }
+  th, td { padding: 8px 6px; }
+  th:first-child, td:first-child, th.c-group + th, td.c-group + td { padding-left: 0; }
+  th:nth-last-child(2), td:nth-last-child(2) { padding-right: 0; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -739,30 +800,48 @@ main > footer p { margin: 0; }
     display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical;
     overflow: hidden;
   }
-  .section > summary .hint { font-size: 12px; }
-
   /* ランキングは名前を1行目に全幅で置き、棒はその下に全幅で敷く。
-     横に3列並べると名前が104pxしか取れず「オンボーディング…」と切れてしまう。
-     JS 側が行ごとに列指定を入れているので、ここは !important で上書きする */
-  .rank { gap: 15px; }
-  .rank-row {
-    grid-template-columns: minmax(0, 1fr) auto !important;
-    grid-template-areas: "name value" "track track";
-    row-gap: 6px; column-gap: var(--s-sm);
-  }
+     横に3列並べると名前が104pxしか取れず「オンボーディング…」と切れてしまう */
+  .rank { gap: 15px var(--s-sm); grid-template-columns: minmax(0, 1fr) auto; }
+  .rank-row { grid-template-areas: "name value" "track track"; row-gap: 6px; }
   .rank-row .name  { grid-area: name; }
   .rank-row .val   { grid-area: value; }
   .rank-row .track { grid-area: track; height: 12px; }
-  .rank-row .val .share { display: inline; margin-left: 7px; }
 
   /* 指で押せる大きさに寄せる（目安 44px） */
-  .seg button { padding: 12px 14px; }
-  .btn { padding: 11px 13px; }
-  .btn.icon-only { padding: 11px 12px; }
+  .seg button { padding: 10px 14px; }
+  .btn { padding: 11px 14px; min-height: 44px; }
+  .btn.icon-only { padding: 11px 13px; }
   .sidenav .nav-item { padding: 12px 12px; }
   .sidenav .nav-sub { padding: 11px 12px 11px 41px; }
   .more-btn { padding: 10px 2px; font-size: 13px; }
-  .field { padding: 11px 14px; }
+  /* 16px 未満だと、入力欄に触れた瞬間に iPhone の Safari が画面ごと拡大する */
+  .field { padding: 8px 16px; font-size: 16px; }
+}
+
+/* iPhone の縦持ち：操作を1列にぴったり収める。
+   期間の4つを伸び縮みさせ、残りのボタンは固定。横に流さないので、隠れる操作がない */
+@media (max-width: 480px) {
+  .bar-scroll { overflow: visible; }
+  .bar-scroll .seg { flex: 1 1 0; min-width: 0; }
+  .bar-scroll .seg button { flex: 1 1 0; min-width: 0; padding-inline: 0; }
+  .bar-scroll .bar-sep, .bar-scroll .n, .bar-scroll .lb-long, #refresh .lb { display: none; }
+  #refresh { padding-inline: 13px; }
+}
+
+/* 縦積みのとき（iPhone の縦・横、小さくした窓） */
+@media (max-width: 900px), (max-height: 560px) {
+  main { padding-top: var(--s-md); padding-bottom: calc(var(--s-xl) + env(safe-area-inset-bottom, 0px)); }
+  .bar-meta { display: none; }
+  .main-meta { display: flex; justify-content: space-between; margin: 0 2px 10px; font-size: 11.5px; }
+}
+
+/* iPhone の横持ち：縦が 350px ほどしかないので、貼り付くのは操作のバーだけにする。
+   ヘッダーまで貼り付けると、画面の3分の1が帯で埋まる */
+@media (max-height: 560px) {
+  :root { --header-h: 50px; }
+  .topbar { position: static; }
+  .filterbar { top: var(--safe-top); padding-block: 5px; }
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -771,85 +850,116 @@ main > footer p { margin: 0; }
    14項目を縦に積むと「どこを見ればいいか分からない」画面になる。
    そこで、一目で効く6項目を1画面の盤面に置き、残りは裏にまとめた。
 
-   盤面は 12列 × 12行。タイルの大きさがそのまま主張の強さになる。
-   置き場所は index.html の各セクションの style="grid-area:…" で決まる。
-   並べ替えたいときはその数字だけをいじる。
-   ───────────────────────────────────────────────────────────── */
-.bento {
-  display: grid;
-  grid-template-columns: repeat(12, 1fr);
-  grid-template-rows: repeat(12, minmax(0, 1fr));
-  gap: var(--s-md);
-}
-.bento > .section {
-  margin-bottom: 0;
-  min-width: 0; min-height: 0;
-  display: flex; flex-direction: column;
-}
-/* 新しい Chrome は <details> の中身を ::details-content という箱に入れる。
-   ここを素通しにしないと flex がその先の .sec-body まで届かず、
-   中身の高さのままタイルから溢れる（Safari には無い箱なので、無視されても困らない）*/
-.bento > .section::details-content {
-  flex: 1; min-height: 0;
-  display: flex; flex-direction: column;
-}
-/* 表のタイルは畳めない。畳むと弁当箱に穴があく。
-   補足文はタイルの縦を食うので隠し、説明は title 属性に残す */
-.bento > .section > summary { pointer-events: none; padding: 11px 16px; }
-.bento > .section > summary::after { display: none; }
-.bento > .section > summary h2 { font-size: 15px; }
-.bento > .section > summary .hint { display: none; }
-.bento > .section > summary .tag { font-size: 10px; }
-/* KPI の帯は 12列ぶんの横幅があるぶん、縦は詰められる。
-   余白と数字を一段落として、3行ぶんの高さに5枚を収める */
-/* タイルの中では1枚あたりの下限を下げる。168px のままだと
-   「ユーザー数」の4枚が 3＋1 に折り返して、タイルの高さを超える */
-.bento .grid.kpi { grid-template-columns: repeat(auto-fit, minmax(146px, 1fr)); }
-.bento .grid.kpi > .card { padding-block: 2px; }
-/* 「ユーザー数」の3つは横一列で置く。auto-fit に任せると割れ方が
-   画面幅で変わってしまう */
-.bento #sec-users .grid.kpi { grid-template-columns: repeat(3, 1fr); }
-.bento .kpi-tile .label { margin-bottom: 2px; }
-.bento .kpi-tile .value { font-size: 27px; }
-.bento .kpi-tile .delta { margin-top: 2px; }
-.bento .grid.kpi > .card:nth-child(1) .value { font-size: 29px; }
-.bento #sec-summary .sec-body { padding: 2px 14px 6px; }
-/* 中身がタイルに収まらないときは、ページではなくタイルの中でスクロールさせる。
-   隠れていることに気づけるよう、下端にぼかしを重ねる（app.js の markOverflowingTiles）*/
-.bento .sec-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 14px; }
-.bento > .section { position: relative; }
-.bento > .section::after {
-  content: ""; position: absolute; left: 1px; right: 1px; bottom: 0; height: 32px;
-  background: linear-gradient(to top, var(--surface) 20%, transparent);
-  pointer-events: none; opacity: 0; transition: opacity .18s;
-}
-.bento > .section.is-overflowing::after { opacity: 1; }
-.bento .sec-body > .card { height: 100%; }
+   タイルの置き場所は、画面の形ごとの grid-template-areas で決まる。
+   並べ替えたいときは、下の配置図だけをいじる（index.html 側は名前だけを持つ）。
 
-/* 盤面を使うときは、本文側を画面の高さに収める（ページは動かさない）。
-   高さを計算式で決めるとデモ帯やエラー表示のぶんだけ溢れるので、
-   main を縦の flex にして「残り全部」を盤面に渡す */
-body.has-bento { overflow: hidden; }
-body.has-bento main {
-  height: calc(100dvh - var(--safe-top) - var(--header-h) - var(--bar-h));
-  padding: var(--s-md) var(--s-lg);
-  padding-bottom: calc(var(--s-md) + env(safe-area-inset-bottom, 0px));
-  display: flex; flex-direction: column; gap: var(--s-md);
+   盤面が成立しない画面（app.js の STACKED）では、ここは何も効かず、
+   ほかのセクションと同じ「縦に積む」形になる。
+   ───────────────────────────────────────────────────────────── */
+@media (min-width: 901px) and (min-height: 561px) {
+  .bento {
+    display: grid; gap: var(--s-md);
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+    /* サマリーは中身ぶんの高さ。残りを 5:4 で分ける。割合で固定すると、
+       縦に長い iPad では空き、低い MacBook の窓では数字が切れる */
+    grid-template-rows: auto minmax(0, 5fr) minmax(0, 4fr);
+    grid-template-areas:
+      "summary summary summary summary summary summary summary summary summary summary summary summary"
+      "users   users   users   users   trend   trend   trend   trend   trend   trend   trend   trend"
+      "tabs    tabs    tabs    tabs    tabs    tabs    hours   hours   hours   hours   hours   hours";
+  }
+  .bento > .section {
+    margin-bottom: 0; position: relative;
+    min-width: 0; min-height: 0;
+    display: flex; flex-direction: column;
+  }
+  /* 新しい Chrome と Safari は <details> の中身を ::details-content という箱に入れる。
+     ここを素通しにしないと flex がその先の .sec-body まで届かず、
+     中身の高さのままタイルから溢れる（箱の無い版では無視されても困らない）*/
+  .bento > .section::details-content {
+    flex: 1; min-height: 0;
+    display: flex; flex-direction: column;
+  }
+  /* 表のタイルは畳めない。畳むと弁当箱に穴があく。
+     補足文はタイルの縦を食うので隠し、説明は title 属性に残す */
+  .bento > .section > summary { pointer-events: none; padding: 9px 16px; }
+  .bento > .section > summary::after { display: none; }
+  .bento > .section > summary h2 { font-size: 15px; }
+  .bento > .section > summary .hint { display: none; }
+  .bento > .section > summary .tag { font-size: 10px; }
+
+  /* 中身がタイルに収まらないときは、ページではなくタイルの中でスクロールさせる。
+     隠れていることに気づけるよう、下端にぼかしを重ねる（app.js の markOverflowingTiles）*/
+  .bento .sec-body { flex: 1; min-height: 0; overflow: auto; padding: 12px 16px; }
+  .bento > .section::after {
+    content: ""; position: absolute; left: 1px; right: 1px; bottom: 0; height: 32px;
+    background: linear-gradient(to top, var(--surface) 20%, transparent);
+    pointer-events: none; opacity: 0; transition: opacity .18s;
+  }
+  .bento > .section.is-overflowing::after { opacity: 1; }
+  .bento .sec-body > .card { height: 100%; }
+  .bento .kpi-tile .delta { margin-top: 3px; }
+  .bento .kpi-tile .value { margin-top: var(--s-xs); }
+
+  /* タイルの高さは端末で倍ほど違うので、余りは下に溜めず中身に配る。
+     グラフは app.js の fitHeight が残りの高さいっぱいに描く */
+  #users, .bento .users-kpi { height: 100%; }
+  .bento .users-kpi { align-content: stretch; grid-auto-rows: 1fr; }
+  .bento .users-kpi.kpi > .card:nth-child(n) { padding-block: 4px; }
+  #tabs-chart { height: 100%; display: flex; flex-direction: column; }
+  #tabs-chart .rank {
+    flex: 1; align-content: space-evenly; row-gap: 4px;
+  }
+  #trend, #hours { display: flow-root; }
+
+  /* 本文は画面の高さちょうどに収め、ページは動かさない。
+     ただし窓が低いときは --board-min で止め、ページ側をスクロールさせる。
+     詰め込み続けると、どのタイルも数字が途中で切れる */
+  body.has-bento { --board-min: 660px; }
+  body.has-bento main {
+    height: max(calc(100dvh - var(--safe-top) - var(--header-h) - var(--bar-h)), var(--board-min));
+    padding-top: var(--s-md);
+    padding-bottom: max(var(--s-md), env(safe-area-inset-bottom, 0px));
+    display: flex; flex-direction: column; gap: var(--s-md);
+  }
+  /* デモの告知が入るぶんは下限に足す */
+  body.has-bento:has(.demo-banner:not([hidden])) { --board-min: 710px; }
+  body.has-bento .filterbar { height: var(--bar-h); display: flex; align-items: center; }
+  body.has-bento .bar-scroll { flex: 1; min-width: 0; padding-bottom: 0; }
+  /* 盤面は画面幅をぎりぎりまで使う。1200px で止めると、
+     大きなモニタでは左右に何も無い帯ができてタイルだけが痩せる */
+  body.has-bento .layout { max-width: none; }
+  body.has-bento .bento { flex: 1; min-height: 0; }
+  body.has-bento main > .demo-banner, body.has-bento main > #load-error { flex: none; margin-bottom: 0; }
 }
-/* 盤面は画面幅をぎりぎりまで使う。1200px で止めると、
-   大きなモニタでは左右に何も無い帯ができてタイルだけが痩せる */
-body.has-bento .layout { max-width: none; }
-body.has-bento .topbar, body.has-bento .filterbar > .bar-scroll { max-width: none; }
-body.has-bento .bento { flex: 1; min-height: 0; }
-body.has-bento main > .demo-banner { flex: none; margin-bottom: 0; }
+
+/* 低い窓（MacBook でツールバーや Dock を出しているとき）は、上の帯を詰めて盤面に回す */
+@media (min-width: 901px) and (min-height: 561px) and (max-height: 800px) {
+  :root { --header-h: 50px; --bar-h: 53px; }
+}
+
+/* 縦に長い画面（iPad Pro の縦持ち）。4列ぶんの幅では「ユーザー数」が痩せるので、
+   横いっぱいの帯にして、折れ線も全幅で見せる */
+@media (min-width: 901px) and (min-height: 561px) and (orientation: portrait) {
+  .bento {
+    grid-template-rows: auto auto minmax(0, 13fr) minmax(0, 10fr);
+    grid-template-areas:
+      "summary summary summary summary summary summary summary summary summary summary summary summary"
+      "users   users   users   users   users   users   users   users   users   users   users   users"
+      "trend   trend   trend   trend   trend   trend   trend   trend   trend   trend   trend   trend"
+      "tabs    tabs    tabs    tabs    tabs    tabs    hours   hours   hours   hours   hours   hours";
+  }
+  #users, .bento .users-kpi { height: auto; }
+  body.has-bento { --board-min: 900px; }
+  body.has-bento:has(.demo-banner:not([hidden])) { --board-min: 954px; }
+}
 
 /* ── 裏：詳細ドロワー ───────────────────────────────
    右から重ねる。閉じている間は幅が 0 でグラフが測れないので、
    開いた時点で中のセクションを描き直す（app.js の openDrawer）*/
 .drawer {
   position: fixed; inset: var(--safe-top) 0 0 auto;
-  width: min(1120px, 94vw);
-  padding-right: env(safe-area-inset-right, 0px);
+  width: min(1120px, 94%);
   background: var(--plane);
   border-left: 1px solid var(--border);
   z-index: 40;
@@ -862,7 +972,7 @@ body.has-bento main > .demo-banner { flex: none; margin-bottom: 0; }
 .drawer-head {
   display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto auto;
   align-items: center; gap: var(--s-md);
-  padding: 0 var(--s-lg); height: var(--header-h); flex: none;
+  padding: 0 calc(var(--s-lg) + var(--inset-r)) 0 var(--s-xl); height: var(--header-h); flex: none;
   background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .drawer-head h2 { font-size: 17px; margin: 0; }
@@ -870,26 +980,26 @@ body.has-bento main > .demo-banner { flex: none; margin-bottom: 0; }
 .drawer-head .hint { font-size: 12px; color: var(--ink-muted); min-width: 0;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drawer-body {
-  flex: 1; overflow: auto; padding: var(--s-xl);
-  padding-bottom: calc(var(--s-xl) + env(safe-area-inset-bottom, 0px));
+  flex: 1; overflow: auto; overscroll-behavior: contain;
+  padding: var(--s-xl) calc(var(--s-xl) + var(--inset-r)) calc(var(--s-xl) + env(safe-area-inset-bottom, 0px)) var(--s-xl);
 }
+/* 裏を読んでいる間、後ろのページが一緒に動かないようにする */
+body.drawer-open { overflow: hidden; }
 .drawer-body > footer { margin-top: var(--s-xl); }
 .drawer-backdrop { position: fixed; inset: 0; background: rgba(20, 26, 33, .38); z-index: 39; }
 
-/* 盤面が成立しない高さ・幅では、もとの「縦に積む」形に戻す。
-   狭い画面で 12×12 に詰めると、どのタイルも読めなくなる */
+/* 縦積みの画面では全幅で開き、左右の余白を本文と揃える */
 @media (max-width: 900px), (max-height: 560px) {
-  body.has-bento { overflow: auto; }
-  .bento {
-    display: block; height: auto; min-height: 0;
+  .drawer { width: 100%; border-left: 0; }
+  .drawer-head {
+    grid-template-columns: auto minmax(0, 1fr) auto auto; gap: 10px;
+    padding: 0 calc(var(--gutter) + var(--inset-r)) 0 calc(var(--gutter) + var(--inset-l));
   }
-  .bento > .section { display: block; margin-bottom: var(--s-lg); }
-  .bento > .section > summary { pointer-events: auto; padding: 14px 46px 14px 18px; }
-  .bento > .section > summary::after { display: block; }
-  .bento > .section > summary .hint { display: block; }
-  .bento .sec-body { overflow: visible; padding: 18px; }
-  .bento > .section::after { display: none; }
-  .drawer { width: 100vw; padding-left: env(safe-area-inset-left, 0px); }
+  .drawer-head .hint { display: none; }
+  .drawer-body {
+    padding: var(--s-md) calc(var(--gutter) + var(--inset-r))
+             calc(var(--s-xl) + env(safe-area-inset-bottom, 0px)) calc(var(--gutter) + var(--inset-l));
+  }
 }
 
 /* ── ホーム画面から開いたとき（PWA） ───────────────────
