@@ -14,6 +14,13 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
   <title>ZONAVI 利用状況ダッシュボード</title>
+  <!-- このファイルを直接ダブルクリックで開いたとき（file://）は、ブラウザの制限で app.js が
+       読み込まれず真っ白になる。データの取得にはどのみち通信が要るので、公開ページへ移す -->
+  <script>
+    if (location.protocol === "file:") {
+      location.replace("https://kentakahashi05231828-wq.github.io/zonavi-dashboard/" + location.search + location.hash);
+    }
+  </script>
   <link rel="icon" href="./assets/zonavi-mark.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>

@@ -459,6 +459,7 @@ firebase-config.js  Firebase ウェブアプリの接続設定
 Firebase SDK は `https://www.gstatic.com/firebasejs/10.14.1` から動的 import しているため、
 npm install もバンドラも不要です。ローカルで開くときは ES モジュールの都合上、
 `file://` ではなく簡易サーバー経由で開いてください。
+`index.html` を直接ダブルクリックで開いた場合は、公開ページへ自動で移ります。
 
 ```bash
 python3 -m http.server 8000
